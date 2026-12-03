@@ -152,6 +152,26 @@ time. The tests start no bd and no Dolt:
 python3 -m unittest discover -s scripts/bench-listing-replay
 ```
 
+### Binaries built for different schemas
+
+A bd built from a newer main than the release has more schema migrations,
+and once it has migrated a store the release refuses that store. To compare
+the two anyway, give each the same rows in the schema it was built for:
+build the stores with the release, then let the newer bd migrate a copy of
+each, the way an existing store is upgraded (`bd migrate schema`). `upgrade`
+checks that every data table still holds as many rows:
+
+```bash
+python3 $T upgrade --work $W --dolt $(command -v dolt) --store h1  --from s1  --bd $N
+python3 $T upgrade --work $W --dolt $(command -v dolt) --store h10 --from s10 --bd $N
+```
+
+`compare` and `replay` then take the store that fits each binary. `timing`
+can time a third binary alongside the two it compares, on stores of its own:
+`--reference $B --reference-stores s1,s10` next to `--stores h1,h10`.
+`timing --probes` also times the `PROBES` commands, bounded pages of two
+listings the mix runs unbounded, which are not part of the mix.
+
 ### bd's 10-second deadline
 
 bd gives a query 10 seconds between two packets from the server. A query that

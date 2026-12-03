@@ -678,6 +678,16 @@ MIX = [
      ["query", "--json", "ephemeral=true AND parent={id}", "--all", "--limit", "0"]),
 ]
 
+# Commands outside the mix that `timing --probes` also times: bounded pages
+# of two listings the mix runs unbounded. A page within one batch of 200 rows
+# reads ids first; the unbounded call keeps the predicate form.
+PROBES = [
+    ("probe.ready.limit200", ["ready", "--json", "--include-ephemeral", "--limit", "200"]),
+    ("probe.closed.limit200",
+     ["list", "--json", "--status=closed", "--all", "--include-infra", "--include-gates",
+      "--include-templates", "--limit", "200"]),
+]
+
 # The measured calls per 5-minute block, by caller.
 MEASURED_CALLERS = {
     "supervisor": 1304,
@@ -1185,6 +1195,63 @@ def cmd_build(args) -> None:
         server.stop()
 
 
+def table_counts(server: "Server") -> dict:
+    return {table: int(server.sql("SELECT COUNT(*) FROM %s" % table).split()[1])
+            for table, _ in DATA_TABLES}
+
+
+def cmd_upgrade(args) -> None:
+    """Copy a built store and let a bd built for a newer schema apply its
+    pending migrations to the copy (`bd migrate schema`, bd's own consent
+    verb), the way an existing store is upgraded. The rows stay the same: a
+    migration may add columns and tables, but every data table must hold as
+    many rows afterwards. The copy is then that newer bd's store, and the
+    original stays the older bd's: each binary reads the same rows in the
+    schema it was built for."""
+    work = Work(args.work, args.dolt, args.neutral_cwd)
+    source = load_meta(work, args.source)
+    store_dir = work.store_dir(args.store)
+    if os.path.exists(store_dir):
+        if not args.force:
+            fail("%s exists; pass --force to upgrade again" % store_dir)
+        shutil.rmtree(store_dir)
+    shutil.copytree(work.store_dir(args.source), store_dir)
+    log = os.path.join(store_dir, "dolt-server.log")
+    if os.path.exists(log):
+        os.remove(log)
+    server = Server(work, args.store, free_port(args.port)).start()
+    try:
+        env = server.env()
+        before = table_counts(server)
+        migrate = subprocess.run([args.bd, "migrate", "schema"], cwd=work.neutral, env=env,
+                                 stdin=subprocess.DEVNULL, capture_output=True)
+        if migrate.returncode != 0:
+            fail("bd migrate schema failed: %s"
+                 % (migrate.stderr + migrate.stdout).decode(errors="replace")[-2000:])
+        print(migrate.stdout.decode(errors="replace").strip(), flush=True)
+        after = table_counts(server)
+        if after != before:
+            fail("the migration changed row counts: %s -> %s" % (before, after))
+        # bd commits its migrations; commit whatever it may have left.
+        pending = int(server.sql("SELECT COUNT(*) FROM dolt_status").split()[1])
+        if pending:
+            server.sql("CALL DOLT_COMMIT('-A', '-m', 'schema upgraded by %s')"
+                       % os.path.basename(args.bd))
+        server.settle()
+        meta = dict(source)
+        meta["upgraded_from"] = {"store": args.source, "bd": source.get("bd")}
+        meta["bd"] = subprocess.run([args.bd, "version"], cwd=work.neutral, env=env,
+                                    capture_output=True).stdout.decode().strip()
+        meta["migrate_output"] = migrate.stdout.decode(errors="replace").strip()[-2000:]
+        with open(os.path.join(store_dir, "store.json"), "w", encoding="utf-8") as f:
+            json.dump(meta, f, indent=2)
+            f.write("\n")
+        check_store(server, args.bd, generate(1)[0])
+        print(json.dumps({k: v for k, v in meta.items() if k != "shape"}, indent=2))
+    finally:
+        server.stop()
+
+
 def binaries(args) -> dict:
     return {"baseline": os.path.realpath(args.baseline), "patched": os.path.realpath(args.patched)}
 
@@ -1325,25 +1392,46 @@ def cmd_timing(args) -> None:
     today = generate(1)[0]
     bins = binaries(args)
     stores = args.stores.split(",")
+    # Which store each binary reads at each size. A third binary built for
+    # an older or newer schema (--reference) reads stores of its own that
+    # hold the same rows (see `upgrade`).
+    stores_of = {name: stores for name in bins}
+    if args.reference:
+        if not args.reference_stores:
+            fail("--reference needs --reference-stores")
+        reference_stores = args.reference_stores.split(",")
+        if len(reference_stores) != len(stores):
+            fail("--reference-stores needs one store for each of --stores")
+        bins["reference"] = os.path.realpath(args.reference)
+        stores_of["reference"] = reference_stores
+    elif args.reference_stores:
+        fail("--reference-stores needs --reference")
     servers = {}
     port = args.port
     try:
-        for store in stores:
-            servers[store] = serve_copy(work, store, "timing%s" % args.lane, port)
-            port = servers[store].port + 1
-            for binary in bins.values():
-                check_store(servers[store], binary, today)
-            servers[store].settle()
+        for names in stores_of.values():
+            for store in names:
+                if store not in servers:
+                    servers[store] = serve_copy(work, store, "timing%s" % args.lane, port)
+                    port = servers[store].port + 1
+        for name, names in stores_of.items():
+            for store in names:
+                check_store(servers[store], bins[name], today)
+        for server in servers.values():
+            server.settle()
         # What each server burns with no client at all (its own background
         # work), so a reader can tell it from a call's cost.
         idle_start = {store: server.cpu_seconds() for store, server in servers.items()}
         time.sleep(args.idle_seconds)
         idle = {store: round((server.cpu_seconds() - idle_start[store]) / args.idle_seconds, 4)
                 for store, server in servers.items()}
-        combos = [(s, b) for s in stores for b in ("baseline", "patched")]
+        combos = [(level, b) for level in range(len(stores)) for b in bins]
         by_class: dict = {}
         for call in distinct_calls(today):
             by_class.setdefault(call.klass, []).append(call)
+        if args.probes:
+            for klass, argv in PROBES:
+                by_class[klass] = [Call(klass, "probe", tuple(argv))]
         items = []
         for klass, calls in by_class.items():
             step = max(1, len(calls) // args.samples)
@@ -1368,7 +1456,8 @@ def cmd_timing(args) -> None:
                     for sample, call in enumerate(picked):
                         n += 1
                         order = combos[n % len(combos):] + combos[:n % len(combos)]
-                        for store, name in order:
+                        for level, name in order:
+                            store = stores_of[name][level]
                             server = servers[store]
                             env = server.env()
                             keep = round_no == 0
@@ -1377,7 +1466,8 @@ def cmd_timing(args) -> None:
                             dolt_cpu = server.cpu_seconds() - cpu_before
                             spent[klass] += r.wall
                             row = {"class": klass, "argv": list(call.argv), "sample": sample,
-                                   "round": round_no, "store": store, "binary": name,
+                                   "round": round_no, "store": store, "size": stores[level],
+                                   "binary": name,
                                    "exit": r.rc,
                                    "wall": round(r.wall, 4), "bd_cpu": round(r.cpu, 4),
                                    "dolt_cpu": round(dolt_cpu, 4), "bytes": r.out_len,
@@ -1733,6 +1823,15 @@ def main(argv=None) -> None:
     p.add_argument("--force", action="store_true", help="replace a store of that name")
     p.set_defaults(func=cmd_build)
 
+    p = sub.add_parser("upgrade", help="copy a store and migrate the copy to a newer "
+                       "bd's schema")
+    common(p, 23400)
+    p.add_argument("--store", required=True, help="name of the upgraded copy")
+    p.add_argument("--from", dest="source", required=True, help="the built store to copy")
+    p.add_argument("--bd", required=True, help="bd binary whose migrations to apply")
+    p.add_argument("--force", action="store_true", help="replace a store of that name")
+    p.set_defaults(func=cmd_upgrade)
+
     p = sub.add_parser("compare", help="compare the output of two bd binaries")
     common(p, 23420)
     p.add_argument("--store", required=True)
@@ -1764,6 +1863,12 @@ def main(argv=None) -> None:
     p.add_argument("--lane", type=int, default=0,
                    help="run several lanes side by side (0, 1, 2, ...), each with a "
                    "--port of its own, to sample more commands in the same time")
+    p.add_argument("--reference", help="a third bd binary, timed alongside on stores of "
+                   "its own (for a bd built for another schema)")
+    p.add_argument("--reference-stores", help="the reference binary's stores, "
+                   "comma-separated, one for each of --stores in the same order")
+    p.add_argument("--probes", action="store_true",
+                   help="also time the PROBES commands, which are not in the mix")
     p.set_defaults(func=cmd_timing)
 
     p = sub.add_parser("replay", help="timed replay of the mix")
