@@ -679,13 +679,18 @@ MIX = [
 ]
 
 # Commands outside the mix that `timing --probes` also times: bounded pages
-# of two listings the mix runs unbounded. A page within one batch of 200 rows
-# reads ids first; the unbounded call keeps the predicate form.
+# of two listings the mix runs unbounded. A bounded `bd ready` hydrates its
+# page by ids. A `bd list` page is read ids first only while the page plus
+# its has-more row fits in one batch of 200 ids, so `--limit 200` (201 ids)
+# keeps the predicate form and `--limit 50` reads ids first.
 PROBES = [
     ("probe.ready.limit200", ["ready", "--json", "--include-ephemeral", "--limit", "200"]),
     ("probe.closed.limit200",
      ["list", "--json", "--status=closed", "--all", "--include-infra", "--include-gates",
       "--include-templates", "--limit", "200"]),
+    ("probe.closed.limit50",
+     ["list", "--json", "--status=closed", "--all", "--include-infra", "--include-gates",
+      "--include-templates", "--limit", "50"]),
 ]
 
 # The measured calls per 5-minute block, by caller.
@@ -1432,6 +1437,12 @@ def cmd_timing(args) -> None:
         if args.probes:
             for klass, argv in PROBES:
                 by_class[klass] = [Call(klass, "probe", tuple(argv))]
+        if args.only:
+            wanted = args.only.split(",")
+            unknown = [k for k in wanted if k not in by_class]
+            if unknown:
+                fail("--only names no such listing: %s" % ", ".join(unknown))
+            by_class = {k: v for k, v in by_class.items() if k in wanted}
         items = []
         for klass, calls in by_class.items():
             step = max(1, len(calls) // args.samples)
@@ -1869,6 +1880,8 @@ def main(argv=None) -> None:
                    "comma-separated, one for each of --stores in the same order")
     p.add_argument("--probes", action="store_true",
                    help="also time the PROBES commands, which are not in the mix")
+    p.add_argument("--only", help="time only these listings (comma-separated names, "
+                   "as the timing rows' class)")
     p.set_defaults(func=cmd_timing)
 
     p = sub.add_parser("replay", help="timed replay of the mix")
