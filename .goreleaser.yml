@@ -187,7 +187,10 @@ changelog:
 
 release:
   github:
-    owner: gastownhall
+    # release.yml sets BD_RELEASE_OWNER to the owner of the repository it runs
+    # in, so Widal Inc's fork (Widal-Inc/beads) publishes to itself. Without
+    # it, the release goes to gastownhall/beads as before.
+    owner: '{{ envOrDefault "BD_RELEASE_OWNER" "gastownhall" }}'
     name: beads
   draft: false
   prerelease: auto
