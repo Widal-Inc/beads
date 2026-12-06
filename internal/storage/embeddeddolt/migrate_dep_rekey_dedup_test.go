@@ -6,6 +6,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -38,16 +39,13 @@ import (
 // pending state forces the one repair pass.
 const depRekeyMarkerVersion = 26
 
-// TestDepRekeyMarkerIsLatestIgnored keeps the fixtures in this file honest. They
-// force the repair pass by unrecording the marker, which only works while the
-// pass is genuinely pending afterwards. If a later ignored migration lands, this
-// fails first with an actionable message instead of the marker-driven tests
-// failing with assertions that indict the repair code.
-func TestDepRekeyMarkerIsLatestIgnored(t *testing.T) {
-	if got := schema.LatestIgnoredVersion(); got != depRekeyMarkerVersion {
-		t.Fatalf("latest ignored migration is %d, not the dep-rekey marker %d; "+
-			"if you added ignored %d, point depRekeyMarkerVersion at 0026 anyway and confirm "+
-			"unrecordIgnoredVersionsFrom still leaves the marker pending", got, depRekeyMarkerVersion, got)
+// The marker stays at 0026 when later ignored migrations ship. Check its
+// identity here; unrecordIgnoredVersionsFrom checks the actual pending state
+// against Dolt before each marker-driven recovery scenario.
+func TestDepRekeyMarkerIsShipped(t *testing.T) {
+	name := fmt.Sprintf("%04d_dep_rekey_dedup_marker.up.sql", depRekeyMarkerVersion)
+	if _, err := schema.IgnoredMigrationSQL(name); err != nil {
+		t.Fatalf("dep-rekey marker %s is not shipped: %v", name, err)
 	}
 }
 
@@ -542,7 +540,18 @@ ORDER BY issue_id, id`)
 // dolt-ignored, so this needs no commit.
 func unrecordIgnoredVersionsFrom(t *testing.T, ctx context.Context, conn *sql.Conn, version int) {
 	t.Helper()
+	latest := schema.LatestIgnoredVersion()
+	if !ignoredVersionRecorded(t, ctx, conn, latest) {
+		t.Fatalf("fixture has not applied latest ignored migration %d before unrecording from %d", latest, version)
+	}
 	mustExecConn(t, ctx, conn, "DELETE FROM ignored_schema_migrations WHERE version >= ?", version)
+	pending, err := schema.PendingIgnoredVersions(ctx, conn)
+	if err != nil {
+		t.Fatalf("read pending ignored migrations after unrecording from %d: %v", version, err)
+	}
+	if len(pending) == 0 || pending[0] != version || pending[len(pending)-1] != latest {
+		t.Fatalf("pending ignored migrations = %v, want range from marker %d through latest %d", pending, version, latest)
+	}
 }
 
 func ignoredVersionRecorded(t *testing.T, ctx context.Context, conn *sql.Conn, version int) bool {
