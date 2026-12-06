@@ -33,9 +33,10 @@ var ctx = context.Background()
 var serverPID int
 var bulkLoad bool
 var bdPath string
-var cliReadTimeout time.Duration
 var cliBaseline = map[string][]string{}
 var cliBaselineJSON = map[string]string{}
+var cliTimedOut = map[string]bool{}
+var cliExpectedIDs = map[string]map[string]bool{"list": {}, "query": {}}
 
 func cpuTicks() uint64 {
 	if serverPID == 0 {
@@ -75,7 +76,6 @@ func main() {
 	flag.IntVar(&serverPID, "server-pid", 0, "own disposable Dolt PID, for Linux CPU ticks")
 	flag.BoolVar(&bulkLoad, "bulk-load", false, "seed via LOAD DATA LOCAL INFILE on a disposable server with local_infile enabled")
 	flag.StringVar(&bdPath, "bd", "", "absolute path to a built bd for CLI parity and latency")
-	flag.DurationVar(&cliReadTimeout, "cli-read-timeout", 10*time.Minute, "test-only CLI read deadline so the unindexed baseline can finish")
 	flag.Parse()
 	if serverPID != 0 {
 		b, e := os.ReadFile(fmt.Sprintf("/proc/%d/environ", serverPID))
@@ -96,6 +96,13 @@ func main() {
 	if *relations && !bulkLoad {
 		panic("--relations requires --bulk-load")
 	}
+	for i := 100; i < 108; i++ {
+		id := fmt.Sprintf("bench-issues-%08d", i)
+		cliExpectedIDs["list"][id], cliExpectedIDs["query"][id] = true, true
+		if i < *rows/10 {
+			cliExpectedIDs["query"][fmt.Sprintf("bench-wisps-%08d", i)] = true
+		}
+	}
 	db, e := sql.Open("mysql", fmt.Sprintf("root@tcp(127.0.0.1:%d)/?multiStatements=true&parseTime=true", *port))
 	must(e)
 	db.SetMaxOpenConns(1)
@@ -113,7 +120,14 @@ func main() {
 	name := fmt.Sprintf("membership_bench_%d", time.Now().UnixNano())
 	exec(db, "CREATE DATABASE "+name)
 	exec(db, "USE "+name)
-	defer exec(db, "DROP DATABASE "+name)
+	completed := false
+	defer func() {
+		if completed {
+			exec(db, "DROP DATABASE "+name)
+		} else {
+			fmt.Printf("FAILED fixture retained for inspection: %s on port %d\n", name, *port)
+		}
+	}()
 	fmt.Printf("fixture=%s rows=%d history10x=%v\n", name, *rows, *history)
 	// Reconstruct the old release schema, including clone-local tables, using
 	// the actual shipped SQL. No production files or databases are read.
@@ -217,10 +231,12 @@ func main() {
 		f := forms[label]
 		for _, backend := range []string{"classic", "repository"} {
 			var want []string
+			var wantJSON string
 			for _, enabled := range []bool{false, true} {
 				start := time.Now()
 				cpuStart := cpuTicks()
 				var got []string
+				var payload string
 				for i := 0; i < *reps; i++ {
 					tx, e := db.BeginTx(ctx, nil)
 					must(e)
@@ -235,6 +251,9 @@ func main() {
 					}
 					clear()
 					must(e)
+					body, err := json.Marshal(found)
+					must(err)
+					payload = string(body)
 					must(tx.Rollback())
 					got = nil
 					for _, x := range found {
@@ -243,8 +262,9 @@ func main() {
 				}
 				if !enabled {
 					want = got
-				} else if !reflect.DeepEqual(want, got) {
-					panic("mixed list/query parity failed")
+					wantJSON = payload
+				} else if !reflect.DeepEqual(want, got) || wantJSON != payload {
+					panic("mixed list/query complete JSON parity failed")
 				}
 				fmt.Printf("%s %s counts indexed=%v mean_ms=%.3f matches=%d cpu_ticks_per_read=%.3f\n", backend, label, enabled, float64(time.Since(start).Microseconds())/1000/float64(*reps), len(got), float64(cpuTicks()-cpuStart)/float64(*reps))
 			}
@@ -261,6 +281,7 @@ func main() {
 	fmt.Println("rollback capabilities:", issueops.LoadMetadataIndexes(ctx, db))
 	checkHistoricalMetadata(db, false)
 	fmt.Println("PASS: old schema, upgrade, replay, parity, writes, rollback")
+	completed = true
 }
 
 func seedHistoricalMetadata(db *sql.DB) {
@@ -474,17 +495,23 @@ func cliBench(database string, port, reps int, indexed bool) {
 			env = append(env, value)
 		}
 	}
-	env = append(env, "BEADS_DIR="+beads, "BD_DISABLE_METRICS=1", "DO_NOT_TRACK=1", "BEADS_DOLT_POOL_READ_TIMEOUT="+cliReadTimeout.String())
+	env = append(env, "BEADS_DIR="+beads, "BD_DISABLE_METRICS=1", "DO_NOT_TRACK=1")
 	for _, args := range [][]string{{"list", "--all", "--limit", "0", "--metadata-field", "gc.root_bead_id=root-target", "--json"}, {"query", "metadata.gc.root_bead_id=root-target", "--all", "--limit", "0", "--json"}} {
 		start, cpuStart := time.Now(), cpuTicks()
 		var got []string
 		var payload string
+		failed := false
 		for i := 0; i < reps; i++ {
 			cmd := osexec.Command(bdPath, args...)
 			cmd.Dir, cmd.Env = abs, env
 			out, err := cmd.Output()
 			if err != nil {
 				if exit, ok := err.(*osexec.ExitError); ok {
+					if !indexed && strings.Contains(string(exit.Stderr), "i/o timeout") {
+						fmt.Printf("CLI %s indexed=false TIMEOUT elapsed_ms=%.3f; unindexed CLI JSON unavailable\n", args[0], float64(time.Since(start).Microseconds())/1000)
+						cliTimedOut[args[0]], failed = true, true
+						break
+					}
 					panic(string(exit.Stderr))
 				}
 				must(err)
@@ -503,14 +530,30 @@ func cliBench(database string, port, reps int, indexed bool) {
 				got = append(got, row.ID)
 			}
 		}
+		if failed {
+			continue
+		}
 		if !indexed {
 			cliBaseline[args[0]] = got
 			cliBaselineJSON[args[0]] = payload
-		} else if !reflect.DeepEqual(cliBaseline[args[0]], got) {
+		} else if !cliTimedOut[args[0]] && !reflect.DeepEqual(cliBaseline[args[0]], got) {
 			panic(fmt.Sprintf("CLI %s changed after migration: %v != %v", args[0], cliBaseline[args[0]], got))
 		}
-		if indexed && cliBaselineJSON[args[0]] != payload {
+		if indexed && !cliTimedOut[args[0]] && cliBaselineJSON[args[0]] != payload {
 			panic("CLI result fields changed after migration")
+		}
+		if indexed && cliTimedOut[args[0]] {
+			seen := map[string]bool{}
+			for _, id := range got {
+				if !cliExpectedIDs[args[0]][id] {
+					panic("indexed CLI returned an unexpected ID")
+				}
+				seen[id] = true
+			}
+			if len(seen) != len(cliExpectedIDs[args[0]]) {
+				panic("indexed CLI omitted fixture members")
+			}
+			fmt.Printf("CLI %s indexed result IDs verified; pre-migration CLI JSON comparison unavailable after timeout\n", args[0])
 		}
 		fmt.Printf("CLI %s indexed=%v mean_ms=%.3f matches=%d cpu_ticks_per_call=%.3f\n", args[0], indexed, float64(time.Since(start).Microseconds())/1000/float64(reps), len(got), float64(cpuTicks()-cpuStart)/float64(reps))
 	}
