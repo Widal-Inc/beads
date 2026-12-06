@@ -144,14 +144,14 @@ func TestConflictRowKeyFallbackForUnkeyedTable(t *testing.T) {
 	}
 }
 
-func TestTheirFieldsExcludesKeyAndMetadata(t *testing.T) {
+func TestTheirFieldsExcludesKeyMetadataAndGeneratedColumn(t *testing.T) {
 	raw := rawConflictRow{
-		cols: []string{"base_id", "our_id", "their_id", "our_status", "their_status", "their_diff_type", "their_cardinality"},
-		vals: []any{[]byte("bd-1"), []byte("bd-1"), []byte("bd-1"), []byte("open"), []byte("closed"), []byte("modified"), int64(1)},
+		cols: []string{"base_id", "our_id", "their_id", "our_status", "their_status", "their_diff_type", "their_cardinality", "their_metadata_root_bead_id"},
+		vals: []any{[]byte("bd-1"), []byte("bd-1"), []byte("bd-1"), []byte("open"), []byte("closed"), []byte("modified"), int64(1), []byte("root")},
 	}
 	names, vals := raw.theirFields("id")
 	if len(names) != 1 || names[0] != "status" {
-		t.Fatalf("theirFields = %v, want only [status] (key and metadata excluded)", names)
+		t.Fatalf("theirFields = %v, want only [status] (key, conflict metadata and generated column excluded)", names)
 	}
 	if s, ok := vals[0].([]byte); !ok || string(s) != "closed" {
 		t.Errorf("their status value = %v, want closed", vals[0])

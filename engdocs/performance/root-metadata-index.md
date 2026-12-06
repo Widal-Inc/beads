@@ -39,12 +39,21 @@ coordinated migration window. Dolt DDL is not transactional across statements;
 the separate column/index guards make replay safe after partial application.
 The CLI fresh-schema bundle has a direct-DDL override for older Dolt CLIs.
 
+Conflict resolution writes the underlying metadata and lets Dolt recompute
+the generated value and its index. Both automatic field merging and row-level
+`--theirs` exclude `metadata_root_bead_id` from explicit assignments: Dolt
+includes it in conflict tables but rejects writes to it. Contested metadata
+still requires operator resolution. Wisps remain local, ignored tables;
+branch switching and issue conflict resolution do not merge their rows.
+
 ## Rollback
 
-A binary rollback alone retains the generated columns and indexes. The old
-binary's SQL remains valid, but its forward-schema guard refuses the newer
-durable cursor by default. Follow the repository's normal coordinated schema
-rollback procedure rather than bypassing that guard silently.
+A binary rollback alone retains the generated columns and indexes. Older
+conflict resolvers try to assign the generated column and can fail even when
+ordinary reads and writes work. The old binary's forward-schema guard also
+refuses the newer durable cursor by default. Follow the repository's normal
+coordinated schema rollback procedure rather than bypassing that guard
+silently; remove the generated columns before restoring an older resolver.
 
 For a disposable fixture, the harness drops both generated columns and
 indexes, removes exactly cursor rows 67 and 27, and proves old-schema JSON
