@@ -36,3 +36,53 @@ zsh:2: command not found: bazel
 The release branch has no Bazel BUILD files. Go tests and make test were not
 run because the supplied agent instructions require Bazel-only test execution.
 No CI pass is claimed. CI and independent review remain merge gates.
+
+
+Conflict repair implementation: ac8116ef103509887845d276548a4e2356e5df8b
+Conflict writeback repair, 2026-12-06
+
+Production change: exclude metadata_root_bead_id from automatic field-merge
+classification and manual row-level theirs assignments. Metadata itself keeps
+its existing merge rules; Dolt recalculates the generated value and index.
+No migration SQL changed.
+
+Executed:
+TMPDIR="$PWD/.scratch/repair-tmp" go run -tags gms_pure_go ./.scratch/repair-merge-probe
+PASS auto real conflict cleared, expected title/metadata, issue+wisp indexes updated and removed
+PASS theirs real conflict cleared, expected title/metadata, issue+wisp indexes updated and removed
+PASS theirs_unchanged_root real conflict cleared, expected title/metadata, issue+wisp indexes updated and removed
+PASS ours real conflict cleared, expected title/metadata, issue+wisp indexes updated and removed
+PASS all conflict modes and both tier indexes
+
+The standalone probe opens fresh full-schema embedded stores using the pinned
+dolthub/driver/v2 v2.2.0. Each mode first requires a real issue conflict, invokes
+the production resolver, then requires no live conflicts, the expected title,
+metadata and generated value. FORCE INDEX lookups prove the old entry is gone,
+the new entry exists, and key removal clears the entry on both tiers. Wisps are
+ignored/local and survive the branch switches without becoming conflicted.
+Source and fixture logs remain in the work bead's recorded worktree under
+.scratch/repair-merge-probe/ and .scratch/repair-merge-probe.log. The committed
+TestEmbeddedRootMetadataIndexConflictResolution carries the same persistence
+regressions for a runner allowed to execute the release branch's test suite.
+
+CGO_ENABLED=1 go vet -tags gms_pure_go ./internal/storage/versioncontrolops ./internal/storage/embeddeddolt
+PASS (exit 0); type-checks the added Go tests, does not execute them.
+
+CGO_ENABLED=1 PATH="$PWD/.scratch/bin:$PATH" BD_LINT_NEW_FROM_MERGE_BASE=origin/baseline/her-551-v1.3.4 make ci-pr-lint
+PASS (exit 0); formatting 6s, native 87s zero issues, Windows 107s zero issues.
+
+BASE_SHA=origin/baseline/her-551-v1.3.4 scripts/check-migration-hygiene.sh
+PASS: Migration hygiene OK.
+
+git diff --check
+PASS (exit 0).
+
+Unrun:
+bazel test //internal/storage/embeddeddolt:embeddeddolt_test --config=ci --test_filter='^TestEmbeddedRootMetadataIndexConflictResolution$' --test_output=all
+Could not start, exit 127: bazel not found. This historical release branch also
+has no BUILD targets. The supplied Bazel-only agent rule prohibits substituting
+go test or scripts/test.sh. make -n test confirms make test invokes scripts/test.sh,
+so make test was not executed. No Go test-suite pass is claimed for this repair.
+Refinery should execute the new unit guards and opt-in embedded conflict test,
+plus its applicable affected and final suite gates, at the handed-off full SHA.
+No live store, server restart, deployment, release or upstream post was involved.

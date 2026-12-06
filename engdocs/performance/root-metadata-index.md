@@ -262,3 +262,36 @@ Raw evidence: [100k fixture log](root-metadata-index-100k.txt) and
 Separate CLI deadline evidence: [unindexed timeout trace](root-metadata-index-timeout.txt),
 tracked as `wbd-6eh` and reported to the mayor. This branch contains no fix
 for that configuration defect.
+
+
+## Conflict writeback repair evidence
+
+The resolver repair is commit
+`ac8116ef103509887845d276548a4e2356e5df8b`. It changes neither migration
+SQL nor query routing. The previously measured lookup plans and timings
+above are historical evidence; this repair was validated at the merge
+writeback boundary rather than by repeating the large performance fixtures.
+
+A standalone probe against four fresh full-schema embedded databases passed
+automatic resolution, manual `theirs`, `theirs` when the root is unchanged,
+and `ours`. Each scenario required a real issue conflict before calling the
+production resolver and zero live conflicts afterward. It checked the
+expected title, metadata and generated value, then used `FORCE INDEX` on
+both issues and local wisps to check lookup, update and key removal. The
+probe uses the pinned embedded driver v2.2.0, matching the independent
+reviewer's failing reproduction; it does not use a live SQL server.
+
+Affected-package vet passed and type-checked the new unit and opt-in
+persistence tests. The pinned lint wrapper passed formatting, native lint
+and Windows lint with zero findings (6, 87 and 107 seconds respectively),
+and the commit hook passed. Migration hygiene and diff checks passed.
+Commands and probe output are appended to the
+[validation log](root-metadata-index-validation.txt).
+
+The new Go tests were not executed in this repair session. The attempted
+Bazel command exited 127 because Bazel is absent, and this historical branch
+has no BUILD targets. The supplied Bazel-only agent rule prohibits the
+branch's Go test wrapper, so `make test` remains unrun here. The refinery
+must execute `TestEmbeddedRootMetadataIndexConflictResolution` with
+`BEADS_TEST_EMBEDDED_DOLT=1`, the new versioncontrolops guards and its
+applicable final gates. No test-suite pass, deployment or release is claimed.
