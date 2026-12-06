@@ -17,46 +17,46 @@ migration_ms=14629.703 capabilities=3
 semantic parity indexed=true PASS
 semantic parity indexed=true PASS
 PLAN issues indexed=false
-Project 
- ├─ columns: [issues.id] 
- └─ Sort(issues.priority ASC, issues.created_at DESC, issues.id ASC) 
-     └─ Filter 
-         ├─ (json_unquote(json_extract(issues.metadata, '$."gc.root_bead_id"')) = 'root-target') 
-         └─ Table 
-             ├─ name: issues 
-             └─ columns: [id priority created_at metadata] 
+Project
+ ├─ columns: [issues.id]
+ └─ Sort(issues.priority ASC, issues.created_at DESC, issues.id ASC)
+     └─ Filter
+         ├─ (json_unquote(json_extract(issues.metadata, '$."gc.root_bead_id"')) = 'root-target')
+         └─ Table
+             ├─ name: issues
+             └─ columns: [id priority created_at metadata]
 read issues indexed=false median_ms=2613.287 pmax_ms=5791.184 cpu_ticks_per_read=319.500
 PLAN issues indexed=true
-Project 
- ├─ columns: [issues.id] 
- └─ Sort(issues.priority ASC, issues.created_at DESC, issues.id ASC) 
-     └─ Filter 
-         ├─ (json_unquote(json_extract(issues.metadata, '$."gc.root_bead_id"')) = 'root-target') 
-         └─ IndexedTableAccess(issues) 
-             ├─ index: [issues.metadata_root_bead_id] 
-             ├─ filters: [{[root-target, root-target]}] 
-             └─ columns: [id priority created_at metadata metadata_root_bead_id] 
+Project
+ ├─ columns: [issues.id]
+ └─ Sort(issues.priority ASC, issues.created_at DESC, issues.id ASC)
+     └─ Filter
+         ├─ (json_unquote(json_extract(issues.metadata, '$."gc.root_bead_id"')) = 'root-target')
+         └─ IndexedTableAccess(issues)
+             ├─ index: [issues.metadata_root_bead_id]
+             ├─ filters: [{[root-target, root-target]}]
+             └─ columns: [id priority created_at metadata metadata_root_bead_id]
 read issues indexed=true median_ms=12.277 pmax_ms=72.358 cpu_ticks_per_read=2.250
 PLAN wisps indexed=false
-Project 
- ├─ columns: [wisps.id] 
- └─ Sort(wisps.priority ASC, wisps.created_at DESC, wisps.id ASC) 
-     └─ Filter 
-         ├─ (json_unquote(json_extract(wisps.metadata, '$."gc.root_bead_id"')) = 'root-target') 
-         └─ Table 
-             ├─ name: wisps 
-             └─ columns: [id priority created_at metadata] 
+Project
+ ├─ columns: [wisps.id]
+ └─ Sort(wisps.priority ASC, wisps.created_at DESC, wisps.id ASC)
+     └─ Filter
+         ├─ (json_unquote(json_extract(wisps.metadata, '$."gc.root_bead_id"')) = 'root-target')
+         └─ Table
+             ├─ name: wisps
+             └─ columns: [id priority created_at metadata]
 read wisps indexed=false median_ms=683.985 pmax_ms=795.085 cpu_ticks_per_read=54.750
 PLAN wisps indexed=true
-Project 
- ├─ columns: [wisps.id] 
- └─ Sort(wisps.priority ASC, wisps.created_at DESC, wisps.id ASC) 
-     └─ Filter 
-         ├─ (json_unquote(json_extract(wisps.metadata, '$."gc.root_bead_id"')) = 'root-target') 
-         └─ IndexedTableAccess(wisps) 
-             ├─ index: [wisps.metadata_root_bead_id] 
-             ├─ filters: [{[root-target, root-target]}] 
-             └─ columns: [id priority created_at metadata metadata_root_bead_id] 
+Project
+ ├─ columns: [wisps.id]
+ └─ Sort(wisps.priority ASC, wisps.created_at DESC, wisps.id ASC)
+     └─ Filter
+         ├─ (json_unquote(json_extract(wisps.metadata, '$."gc.root_bead_id"')) = 'root-target')
+         └─ IndexedTableAccess(wisps)
+             ├─ index: [wisps.metadata_root_bead_id]
+             ├─ filters: [{[root-target, root-target]}]
+             └─ columns: [id priority created_at metadata metadata_root_bead_id]
 read wisps indexed=true median_ms=7.407 pmax_ms=172.162 cpu_ticks_per_read=2.000
 classic list counts indexed=false mean_ms=5568.688 matches=16 cpu_ticks_per_read=598.667
 classic list counts indexed=true mean_ms=164.975 matches=16 cpu_ticks_per_read=45.667

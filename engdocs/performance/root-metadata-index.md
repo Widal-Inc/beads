@@ -245,8 +245,10 @@ Unrun or incomplete gates remain explicit:
   full CLI probes used direct server mode. CI and independent refinery review
   remain required before merge.
 
+Validation outputs: [local gates](root-metadata-index-validation.txt).
+
 Raw evidence: [100k fixture log](root-metadata-index-100k.txt) and
-[10x closed-history log](root-metadata-index-history.txt).
+[10x closed-history log](root-metadata-index-history10x.txt).
 
 Separate CLI deadline evidence: [unindexed timeout trace](root-metadata-index-timeout.txt),
 tracked as `wbd-6eh` and reported to the mayor. This branch contains no fix

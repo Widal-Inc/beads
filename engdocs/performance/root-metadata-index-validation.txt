@@ -1,0 +1,38 @@
+Validation source head: f445b6f7d6425659b8ec7a1712db821ecbbe1dbe
+Production implementation: ff1d5118fcde5eb81513e8f663d4adb7e3f1e493
+The later commits change the benchmark only.
+
+PASS (exit 0):
+go vet -tags gms_pure_go ./internal/storage/sqlbuild ./internal/storage/issueops ./internal/storage/domain/db ./internal/storage/uow ./internal/storage/dolt ./internal/storage/embeddeddolt ./scripts/membership-bench
+
+PASS (exit 0):
+BASE_SHA=8069698ea7c90fe81f9291296430e94f79239170 scripts/check-migration-hygiene.sh
+Migration hygiene OK.
+
+PASS (exit 0): git diff --check
+
+Native lint output (golangci-lint v2.10.1):
+0 issues.
+
+Full lint wrapper PASS (exit 0), on retry:
+PATH="$PWD/.scratch/bin:$PATH" BD_LINT_NEW_FROM_MERGE_BASE=origin/baseline/her-551-v1.3.4 make ci-pr-lint
+==> gofmt check
+Checking Go formatting...
+All Go files are properly formatted
+<== gofmt check succeeded in 5s
+==> golangci-lint
+0 issues.
+<== golangci-lint succeeded in 28s
+==> golangci-lint (windows)
+0 issues.
+<== golangci-lint (windows) succeeded in 231s
+
+An earlier Windows package-loading attempt exceeded five minutes. The
+complete native and Windows wrapper above passed on retry.
+
+Unavailable Bazel test command:
+zsh:2: command not found: bazel
+
+The release branch has no Bazel BUILD files. Go tests and make test were not
+run because the supplied agent instructions require Bazel-only test execution.
+No CI pass is claimed. CI and independent review remain merge gates.
