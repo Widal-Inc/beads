@@ -21,7 +21,8 @@ type doltServerTx struct {
 	// clearRecheckScope is the same binding for the dependents this
 	// transaction's unblocking writes record for the post-commit
 	// blocked-state recheck (gastownhall/beads#6716).
-	clearRecheckScope func()
+	clearRecheckScope    func()
+	clearMetadataIndexes func()
 }
 
 var _ Tx = (*doltServerTx)(nil)
@@ -192,6 +193,7 @@ func (t *doltServerTx) rollbackConn(ctx context.Context) error {
 }
 
 func (t *doltServerTx) releaseConn() {
+	t.releaseMetadataIndexScope()
 	t.releaseJournalScope()
 	t.releaseRecheckScope()
 	if t.conn != nil {
@@ -226,6 +228,7 @@ func (t *doltServerTx) releaseRecheckScope() {
 // commit the orphaned writes. Returning driver.ErrBadConn from Raw makes
 // database/sql close the connection and drop it from the pool.
 func (t *doltServerTx) poisonConn() {
+	t.releaseMetadataIndexScope()
 	t.releaseJournalScope()
 	t.releaseRecheckScope()
 	if t.conn == nil {
@@ -234,4 +237,11 @@ func (t *doltServerTx) poisonConn() {
 	_ = t.conn.Raw(func(any) error { return driver.ErrBadConn })
 	_ = t.conn.Close()
 	t.conn = nil
+}
+
+func (t *doltServerTx) releaseMetadataIndexScope() {
+	if t.clearMetadataIndexes != nil {
+		t.clearMetadataIndexes()
+		t.clearMetadataIndexes = nil
+	}
 }

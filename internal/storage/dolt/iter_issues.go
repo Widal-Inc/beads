@@ -40,7 +40,7 @@ func (s *DoltStore) IterIssues(ctx context.Context, query string, filter types.I
 	if s.closed.Load() {
 		return nil, ErrStoreClosed
 	}
-	whereClauses, args, err := issueops.BuildIssueFilterClauses(query, filter, issueops.IssuesFilterTables)
+	whereClauses, args, err := issueops.BuildIssueFilterClauses(query, filter, issueops.MetadataIndexes(s.metadataIndexes.Load()).Tables(issueops.IssuesFilterTables))
 	if err != nil {
 		return nil, fmt.Errorf("iter issues: build filter: %w", err)
 	}

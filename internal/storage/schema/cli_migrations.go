@@ -116,6 +116,9 @@ func cliCompatibleMigrationSQL(name, sqlText string) string {
 		// synced the wisp tables must use the frozen source text instead --
 		// see cliSubstituteAssumesWispTables.
 		return cliMigration0065WidenWispCommentsText
+	case "0067_index_root_metadata.up.sql":
+		// Fresh CLI bundles need direct DDL on pre-2.3 Dolt as well.
+		return cliMigration0067IndexRootMetadata
 	case "0066_add_events_journal_actor.up.sql":
 		// Direct DDL for the same reason as 0060: the source migration's
 		// PREPARE guard (INFORMATION_SCHEMA probe) makes it idempotent on
@@ -401,3 +404,6 @@ WHERE w.issue_type = 'rig';
 DELETE FROM wisps WHERE issue_type = 'rig';
 
 SET FOREIGN_KEY_CHECKS = 1;`
+
+const cliMigration0067IndexRootMetadata = `ALTER TABLE issues ADD COLUMN metadata_root_bead_id VARCHAR(255) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin GENERATED ALWAYS AS (LEFT(JSON_UNQUOTE(JSON_EXTRACT(metadata, '$."gc.root_bead_id"')), 255)) STORED;
+CREATE INDEX idx_issues_root_metadata ON issues (metadata_root_bead_id);`

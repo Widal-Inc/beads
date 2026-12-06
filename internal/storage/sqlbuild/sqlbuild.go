@@ -20,6 +20,9 @@ type FilterTables struct {
 	Labels       string // "labels" or "wisp_labels"
 	Dependencies string // "dependencies" or "wisp_dependencies"
 	Comments     string // "comments" or "wisp_comments"
+	// RootMetadataIndex is enabled only for a tier whose migration cursor proves
+	// the generated column exists. The zero value retains portable JSON SQL.
+	RootMetadataIndex bool
 }
 
 var (

@@ -157,7 +157,7 @@ func (r *issueSQLRepositoryImpl) fetchCountsByIDs(ctx context.Context, ids []str
 }
 
 func (r *issueSQLRepositoryImpl) runFilterSearchQuery(ctx context.Context, query string, filter types.IssueFilter, tables filterTables, includeWispReverseDeps bool) ([]*types.IssueWithCounts, error) {
-	whereClauses, args, err := buildIssueFilterClauses(query, filter, tables)
+	whereClauses, args, err := issueops.BuildIssueFilterClausesInTx(r.runner, query, filter, tables)
 	if err != nil {
 		return nil, err
 	}
