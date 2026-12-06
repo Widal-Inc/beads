@@ -378,7 +378,7 @@ func searchTableInTxT[T any](ctx context.Context, tx DBTX, query string, filter 
 	}
 
 	plan := sqlbuild.BuildLabelDrivenSearch(filter, tables)
-	whereClauses, args, err := BuildIssueFilterClauses(query, plan.Filter, tables)
+	whereClauses, args, err := BuildIssueFilterClausesInTx(tx, query, plan.Filter, tables)
 	if err != nil {
 		return nil, err
 	}

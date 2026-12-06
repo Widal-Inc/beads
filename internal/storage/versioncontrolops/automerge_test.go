@@ -57,6 +57,39 @@ const (
 	tsTheirs = "2026-07-10 12:00:00"
 )
 
+func TestMergeIssuesConflictRow_RootMetadataGeneratedColumn(t *testing.T) {
+	row := conflictRowFor(t, map[string][3]any{
+		"id":                    {"bd-1", "bd-1", "bd-1"},
+		"title":                 {"base", "ours", "base"},
+		"metadata":              {`{"gc.root_bead_id":"base"}`, `{"gc.root_bead_id":"base"}`, `{"gc.root_bead_id":"peer"}`},
+		"metadata_root_bead_id": {"base", "base", "peer"},
+		"updated_at":            {tsBase, tsOurs, tsTheirs},
+	})
+	m, ok := mergeIssuesConflictRow(row)
+	if !ok {
+		t.Fatal("disjoint title/metadata edits should merge")
+	}
+	if _, written := m.merged("metadata_root_bead_id"); written {
+		t.Fatal("generated column must not be written independently of metadata")
+	}
+	if v, written := m.merged("metadata"); !written || v != `{"gc.root_bead_id":"peer"}` {
+		t.Fatalf("metadata merge = %v (written=%v)", v, written)
+	}
+	if _, written := m.merged("title"); written {
+		t.Fatal("our title must survive")
+	}
+	// Excluding the derived value must not weaken the contested-JSON guard.
+	row = conflictRowFor(t, map[string][3]any{
+		"id":                    {"bd-1", "bd-1", "bd-1"},
+		"metadata":              {`{}`, `{"gc.root_bead_id":"ours"}`, `{"gc.root_bead_id":"peer"}`},
+		"metadata_root_bead_id": {nil, "ours", "peer"},
+		"updated_at":            {tsBase, tsOurs, tsTheirs},
+	})
+	if _, ok := mergeIssuesConflictRow(row); ok {
+		t.Fatal("contested metadata must still require operator resolution")
+	}
+}
+
 // TestMergeIssuesConflictRow_DisjointFieldsBothSurvive is the flagship case:
 // both sides edited the SAME issue since the merge base but different fields,
 // so the row conflicts only because every mutation stamps updated_at. Neither

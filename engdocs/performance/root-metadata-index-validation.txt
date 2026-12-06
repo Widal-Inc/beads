@@ -1,0 +1,189 @@
+Validation source head: f445b6f7d6425659b8ec7a1712db821ecbbe1dbe
+Production implementation: ff1d5118fcde5eb81513e8f663d4adb7e3f1e493
+The later commits change the benchmark only.
+
+PASS (exit 0):
+go vet -tags gms_pure_go ./internal/storage/sqlbuild ./internal/storage/issueops ./internal/storage/domain/db ./internal/storage/uow ./internal/storage/dolt ./internal/storage/embeddeddolt ./scripts/membership-bench
+
+PASS (exit 0):
+BASE_SHA=8069698ea7c90fe81f9291296430e94f79239170 scripts/check-migration-hygiene.sh
+Migration hygiene OK.
+
+PASS (exit 0): git diff --check
+
+Native lint output (golangci-lint v2.10.1):
+0 issues.
+
+Full lint wrapper PASS (exit 0), on retry:
+PATH="$PWD/.scratch/bin:$PATH" BD_LINT_NEW_FROM_MERGE_BASE=origin/baseline/her-551-v1.3.4 make ci-pr-lint
+==> gofmt check
+Checking Go formatting...
+All Go files are properly formatted
+<== gofmt check succeeded in 5s
+==> golangci-lint
+0 issues.
+<== golangci-lint succeeded in 28s
+==> golangci-lint (windows)
+0 issues.
+<== golangci-lint (windows) succeeded in 231s
+
+An earlier Windows package-loading attempt exceeded five minutes. The
+complete native and Windows wrapper above passed on retry.
+
+Unavailable Bazel test command:
+zsh:2: command not found: bazel
+
+The release branch has no Bazel BUILD files. Go tests and make test were not
+run because the supplied agent instructions require Bazel-only test execution.
+No CI pass is claimed. CI and independent review remain merge gates.
+
+
+Conflict repair implementation: ac8116ef103509887845d276548a4e2356e5df8b
+Conflict writeback repair, 2026-12-06
+
+Production change: exclude metadata_root_bead_id from automatic field-merge
+classification and manual row-level theirs assignments. Metadata itself keeps
+its existing merge rules; Dolt recalculates the generated value and index.
+No migration SQL changed.
+
+Executed:
+TMPDIR="$PWD/.scratch/repair-tmp" go run -tags gms_pure_go ./.scratch/repair-merge-probe
+PASS auto real conflict cleared, expected title/metadata, issue+wisp indexes updated and removed
+PASS theirs real conflict cleared, expected title/metadata, issue+wisp indexes updated and removed
+PASS theirs_unchanged_root real conflict cleared, expected title/metadata, issue+wisp indexes updated and removed
+PASS ours real conflict cleared, expected title/metadata, issue+wisp indexes updated and removed
+PASS all conflict modes and both tier indexes
+
+The standalone probe opens fresh full-schema embedded stores using the pinned
+dolthub/driver/v2 v2.2.0. Each mode first requires a real issue conflict, invokes
+the production resolver, then requires no live conflicts, the expected title,
+metadata and generated value. FORCE INDEX lookups prove the old entry is gone,
+the new entry exists, and key removal clears the entry on both tiers. Wisps are
+ignored/local and survive the branch switches without becoming conflicted.
+Source and fixture logs remain in the work bead's recorded worktree under
+.scratch/repair-merge-probe/ and .scratch/repair-merge-probe.log. The committed
+TestEmbeddedRootMetadataIndexConflictResolution carries the same persistence
+regressions for a runner allowed to execute the release branch's test suite.
+
+CGO_ENABLED=1 go vet -tags gms_pure_go ./internal/storage/versioncontrolops ./internal/storage/embeddeddolt
+PASS (exit 0); type-checks the added Go tests, does not execute them.
+
+CGO_ENABLED=1 PATH="$PWD/.scratch/bin:$PATH" BD_LINT_NEW_FROM_MERGE_BASE=origin/baseline/her-551-v1.3.4 make ci-pr-lint
+PASS (exit 0); formatting 6s, native 87s zero issues, Windows 107s zero issues.
+
+BASE_SHA=origin/baseline/her-551-v1.3.4 scripts/check-migration-hygiene.sh
+PASS: Migration hygiene OK.
+
+git diff --check
+PASS (exit 0).
+
+Unrun:
+bazel test //internal/storage/embeddeddolt:embeddeddolt_test --config=ci --test_filter='^TestEmbeddedRootMetadataIndexConflictResolution$' --test_output=all
+Could not start, exit 127: bazel not found. This historical release branch also
+has no BUILD targets. The supplied Bazel-only agent rule prohibits substituting
+go test or scripts/test.sh. make -n test confirms make test invokes scripts/test.sh,
+so make test was not executed. No Go test-suite pass is claimed for this repair.
+Refinery should execute the new unit guards and opt-in embedded conflict test,
+plus its applicable affected and final suite gates, at the handed-off full SHA.
+No live store, server restart, deployment, release or upstream post was involved.
+
+
+2026-12-06: conflict inspection compatibility repair
+
+Starting reviewed head: a8cd04d7b4f7885b209fb31fae909f52797bb7d9
+Release base: 2bcb07b88f4c477ffbdd7bfe8c2c5758af6e9c20
+Repair code head: da5d13045613e5630b1d9d27f9e69f1f26712ce8
+The following documentation-only commit records these results. Its final full
+head is recorded in the work bead handoff. No migration SQL, lookup routing,
+resolver writeback exclusion or public type/signature was changed.
+
+The conflict API omits the generated root-index field on issues/wisps,
+including table-name casing variants. Existing metadata, field order, keys
+and side-existence flags are preserved. A same-named field on another table
+remains ordinary data.
+
+Added regression coverage:
+- TestBuildConflictRowRootMetadataIndexPreservesPresentation: complete
+  indexed/unindexed row equality, differing/agreeing/absent/deleted roots,
+  issues/wisps/casing and unrelated-table behavior.
+- TestConflictOutputRootMetadataIndexCompatibility: Dolt-shaped SQL rows
+  through production GetConflictRows and default/all-fields JSON/text.
+- TestEmbeddedRootMetadataIndexConflictResolution: inspect the real conflict
+  before the existing automatic/theirs/unchanged-root/ours resolution checks.
+
+Standalone production probes (not Go test execution):
+CGO_ENABLED=1 go run -tags gms_pure_go ./.scratch/repair-output-probe/control.go
+indexed=false differing_fields: title metadata updated_at
+indexed=true differing_fields: title metadata updated_at
+PASS: exact migration 0067 leaves conflict API identical to unindexed control
+
+CGO_ENABLED=1 go run -tags gms_pure_go ./.scratch/repair-output-probe/cli.go
+PASS real CLI agreeing_roots=false all_fields=false json=false
+PASS real CLI agreeing_roots=false all_fields=false json=true
+PASS real CLI agreeing_roots=false all_fields=true json=false
+PASS real CLI agreeing_roots=false all_fields=true json=true
+PASS real CLI agreeing_roots=true all_fields=false json=false
+PASS real CLI agreeing_roots=true all_fields=false json=true
+PASS real CLI agreeing_roots=true all_fields=true json=false
+PASS real CLI agreeing_roots=true all_fields=true json=true
+PASS all eight real CLI output variants and API inspection
+
+CGO_ENABLED=1 go run -tags gms_pure_go ./.scratch/repair-merge-probe
+Notice: auto-merged issue rm-1; updated_at settled last-write-wins (the older side's edit was superseded)
+PASS auto real conflict cleared, expected title/metadata, issue+wisp indexes updated and removed
+PASS theirs real conflict cleared, expected title/metadata, issue+wisp indexes updated and removed
+PASS theirs_unchanged_root real conflict cleared, expected title/metadata, issue+wisp indexes updated and removed
+PASS ours real conflict cleared, expected title/metadata, issue+wisp indexes updated and removed
+PASS all conflict modes and both tier indexes
+
+The control probe adapts the retained independent review reproduction and
+compares complete API rows with/without the exact shipped migration 0067.
+The CLI probe creates two full-schema embedded fixtures, confirms generated
+cells really exist in Dolt's conflict table, closes all handles, and runs the
+canonically built bd as eight separate processes. Each checks conflict
+identity, generated-field absence and editable metadata where applicable.
+Both fixtures remain closed under .scratch/repair-output-probe/cli-* with
+captured output. The resolution probe also retains four closed fixtures.
+All fixture writes were confined to this disposable worktree scratch area.
+
+CGO_ENABLED=1 make install SKIP_UPDATE_CHECK=1 INSTALL_DIR="$PWD/.scratch/output-bin"
+PASS, exit 0. Log: .scratch/repair-output-install-final.log.
+
+CGO_ENABLED=1 go vet -tags gms_pure_go ./cmd/bd ./internal/storage/versioncontrolops ./internal/storage/embeddeddolt
+PASS, exit 0. Log: .scratch/repair-output-vet-final.log.
+This type-checks tests; it does not execute them.
+
+CGO_ENABLED=1 PATH="$PWD/.scratch/bin:$PATH" BD_LINT_NEW_FROM_MERGE_BASE=origin/baseline/her-551-v1.3.4 make ci-pr-lint
+==> gofmt check
+Checking Go formatting...
+All Go files are properly formatted
+<== gofmt check succeeded in 5s
+==> golangci-lint
+0 issues.
+<== golangci-lint succeeded in 55s
+==> golangci-lint (windows)
+0 issues.
+<== golangci-lint (windows) succeeded in 5s
+
+BASE_SHA=origin/baseline/her-551-v1.3.4 ./scripts/check-migration-hygiene.sh
+PASS: Migration hygiene OK.
+git diff --check
+PASS, exit 0.
+
+Unrun Go tests:
+bazel test //internal/storage/versioncontrolops:versioncontrolops_test --config=ci --test_filter='^TestBuildConflictRowRootMetadataIndexPreservesPresentation$' --test_output=all
+Could not start: exit 127, bazel: command not found. This historical release
+branch also has no Bazel BUILD targets. The supplied Bazel-only agent rule
+prohibits substituting go test or scripts/test.sh. make -n test confirms the
+release branch's make test invokes scripts/test.sh, so make test was unrun.
+The Go tests above, affected-package suite and complete suite are unrun in
+this repair session. The prior refinery full-suite failures/limitations
+remain separately tracked; this repair claims no all-green suite result.
+The refinery must execute the new tests plus explicitly enable the real
+embedded test and run its applicable final gates at the handed-off full SHA.
+
+Probe sources/raw logs: metadata.work_dir/.scratch/repair-output-probe/,
+repair-output-control-final.log, repair-output-cli.log, repair-output-merge.log,
+repair-output-vet-final.log, repair-output-install-final.log and
+repair-output-lint-final.log; existing merge source is .scratch/repair-merge-probe/.
+No live store, server restart, upstream post, merge, deployment or publishing.

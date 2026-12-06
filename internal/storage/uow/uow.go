@@ -5,6 +5,7 @@ import (
 
 	"github.com/steveyegge/beads/internal/storage/domain"
 	"github.com/steveyegge/beads/internal/storage/domain/db"
+	"github.com/steveyegge/beads/internal/storage/issueops"
 )
 
 type UnitOfWork interface {
@@ -60,6 +61,7 @@ func (u *baseUOW) Close(ctx context.Context) {
 }
 
 func (u *baseUOW) SwitchDatabase(ctx context.Context, database string) error {
+	issueops.InvalidateMetadataIndexesTransaction(u.tx.Runner())
 	return db.NewDDLSQLRepository(u.tx.Runner()).UseDatabase(ctx, database)
 }
 

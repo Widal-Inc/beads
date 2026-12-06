@@ -401,3 +401,6 @@ WHERE w.issue_type = 'rig';
 DELETE FROM wisps WHERE issue_type = 'rig';
 
 SET FOREIGN_KEY_CHECKS = 1;`
+
+const cliRootMetadataIssues = `ALTER TABLE issues ADD COLUMN metadata_root_bead_id VARCHAR(255) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin GENERATED ALWAYS AS (LEFT(JSON_UNQUOTE(JSON_EXTRACT(metadata, '$."gc.root_bead_id"')), 255)) STORED;
+CREATE INDEX idx_issues_root_metadata ON issues (metadata_root_bead_id);`

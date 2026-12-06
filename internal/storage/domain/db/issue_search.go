@@ -137,7 +137,7 @@ func (r *issueSQLRepositoryImpl) searchUnion(ctx context.Context, query string, 
 // further down and harder to see.
 func (r *issueSQLRepositoryImpl) buildUnionSubquery(query string, filter types.IssueFilter, tables filterTables, srcTag, legWindow string) (string, []any, error) {
 	plan := buildLabelDrivenSearch(filter, tables)
-	whereClauses, args, err := buildIssueFilterClauses(query, plan.Filter, tables)
+	whereClauses, args, err := issueops.BuildIssueFilterClausesInTx(r.runner, query, plan.Filter, tables)
 	if err != nil {
 		return "", nil, err
 	}
@@ -229,7 +229,7 @@ func (r *issueSQLRepositoryImpl) fetchIssuesByIDs(ctx context.Context, ids []str
 
 func (r *issueSQLRepositoryImpl) searchTable(ctx context.Context, query string, filter types.IssueFilter, tables filterTables) (domain.SearchPage, error) {
 	plan := buildLabelDrivenSearch(filter, tables)
-	whereClauses, args, err := buildIssueFilterClauses(query, plan.Filter, tables)
+	whereClauses, args, err := issueops.BuildIssueFilterClausesInTx(r.runner, query, plan.Filter, tables)
 	if err != nil {
 		return domain.SearchPage{}, err
 	}

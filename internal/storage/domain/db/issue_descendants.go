@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/steveyegge/beads/internal/storage/dberrors"
+	"github.com/steveyegge/beads/internal/storage/issueops"
 	"github.com/steveyegge/beads/internal/types"
 )
 
@@ -41,7 +42,7 @@ func (r *issueSQLRepositoryImpl) GetDescendants(ctx context.Context, rootID stri
 	levelFilter.Limit = 0
 	levelFilter.Offset = 0
 
-	issueWhereClauses, issueArgs, err := buildIssueFilterClauses("", levelFilter, issuesFilterTables)
+	issueWhereClauses, issueArgs, err := issueops.BuildIssueFilterClausesInTx(r.runner, "", levelFilter, issuesFilterTables)
 	if err != nil {
 		return nil, fmt.Errorf("descendants: issues filter: %w", err)
 	}
@@ -62,7 +63,7 @@ func (r *issueSQLRepositoryImpl) GetDescendants(ctx context.Context, rootID stri
 	var wispWhereClauses []string
 	var wispArgs []any
 	if walkWisps {
-		wispWhereClauses, wispArgs, err = buildIssueFilterClauses("", levelFilter, wispsFilterTables)
+		wispWhereClauses, wispArgs, err = issueops.BuildIssueFilterClausesInTx(r.runner, "", levelFilter, wispsFilterTables)
 		if err != nil {
 			return nil, fmt.Errorf("descendants: wisps filter: %w", err)
 		}

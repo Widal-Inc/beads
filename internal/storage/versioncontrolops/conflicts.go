@@ -30,6 +30,12 @@ const (
 	ConflictStrategyTheirs = "theirs"
 )
 
+// rootMetadataGeneratedColumn is derived from metadata by migration 0067.
+// Dolt exposes it on every side of a conflict, but rejects explicit writes to
+// it. Present and merge metadata itself; keep this storage detail out of the
+// conflict API and let Dolt recompute the column and its index.
+const rootMetadataGeneratedColumn = "metadata_root_bead_id"
+
 // conflictSides are dolt's conflict-column prefixes. No prefix is a prefix of
 // another, so a column is split by at most one of them and a field named e.g.
 // "their_thing" survives as our_their_thing -> (our, their_thing).
@@ -154,6 +160,12 @@ func buildConflictRow(table string, cols []string, vals []any) storage.ConflictR
 	for i, col := range cols {
 		side, field, ok := splitConflictColumn(col)
 		if !ok {
+			continue
+		}
+		// The root index adds no editable issue field. Hide its derived
+		// column before constructing the shared API/CLI presentation, even
+		// when callers ask for all fields. Other tables remain generic.
+		if (strings.EqualFold(table, "issues") || strings.EqualFold(table, "wisps")) && field == rootMetadataGeneratedColumn {
 			continue
 		}
 		v := formatConflictValue(vals[i])
@@ -285,12 +297,12 @@ func (r rawConflictRow) value(side, field string) (any, bool) {
 	return nil, false
 }
 
-// theirFields returns their_* data columns (metadata and the key column
-// excluded) in conflict-table order.
+// theirFields returns writable their_* data columns (conflict metadata, the
+// key, and the generated root-metadata column excluded) in conflict-table order.
 func (r rawConflictRow) theirFields(keyCol string) (names []string, vals []any) {
 	for i, c := range r.cols {
 		side, field, ok := splitConflictColumn(c)
-		if !ok || side != "their" || conflictMetaSuffixes[field] || field == keyCol {
+		if !ok || side != "their" || conflictMetaSuffixes[field] || field == keyCol || field == rootMetadataGeneratedColumn {
 			continue
 		}
 		names = append(names, field)

@@ -633,7 +633,7 @@ func (t *doltTransaction) SearchIssues(ctx context.Context, query string, filter
 		tables = issueops.WispsFilterTables
 	}
 
-	whereClauses, args, err := issueops.BuildIssueFilterClauses(query, filter, tables)
+	whereClauses, args, err := issueops.BuildIssueFilterClauses(query, filter, issueops.MetadataIndexes(t.store.metadataIndexes.Load()).Tables(tables))
 	if err != nil {
 		return nil, err
 	}

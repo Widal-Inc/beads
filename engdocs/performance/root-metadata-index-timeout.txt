@@ -1,0 +1,11 @@
+Failed unindexed CLI control on the 928k/92.8k fixture, Dolt 2.7.3.
+BEADS_DOLT_POOL_READ_TIMEOUT=10m was supplied to the main CLI path.
+The documented override was ignored; the driver used its 10-second default.
+There is no passing latency or pre-migration CLI JSON comparison for this attempt.
+
+[mysql] 2026/12/06 08:32:32 packets.go:58 read tcp 127.0.0.1:51360->127.0.0.1:18365: i/o timeout
+	[mysql] 2026/12/06 08:32:43 packets.go:58 read tcp 127.0.0.1:36326->127.0.0.1:18365: i/o timeout
+	[mysql] 2026/12/06 08:32:53 packets.go:58 read tcp 127.0.0.1:48440->127.0.0.1:18365: i/o timeout
+	Error: search issues: invalid connection
+
+Follow-up: wbd-6eh (server CLI pool timeout configuration).

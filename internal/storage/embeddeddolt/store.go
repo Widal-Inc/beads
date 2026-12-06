@@ -52,6 +52,7 @@ type EmbeddedDoltStore struct {
 	// eventsJournalEnabled activates the durable events journal for THIS store
 	// instance only (storage.EventsJournalConfigurer); never process-global.
 	eventsJournalEnabled atomic.Bool
+	metadataIndexes      atomic.Uint32
 	// readOnly marks a store opened via OpenReadOnly or
 	// OpenForPreviewCommand: open-time mutations (CREATE DATABASE, schema
 	// migrations) were skipped and write transactions are refused
@@ -251,6 +252,7 @@ func openReadOnly(ctx context.Context, beadsDir, database, branch string, checkB
 		}
 	}
 
+	s.metadataIndexes.Store(uint32(issueops.LoadMetadataIndexes(ctx, db)))
 	return s, nil
 }
 
@@ -351,6 +353,8 @@ func (s *EmbeddedDoltStore) commitConn(ctx context.Context, commit bool, fn func
 		err = fmt.Errorf("embeddeddolt: begin tx: %w", err)
 		return
 	}
+	clearIndexes := issueops.ScopeMetadataIndexesTransaction(tx, issueops.MetadataIndexes(s.metadataIndexes.Load()))
+	defer clearIndexes()
 	clearJournalScope := issueops.ScopeEventsJournalTransaction(tx, s.eventsJournalEnabled.Load())
 	defer clearJournalScope()
 	clearRecheckScope := issueops.ScopeBlockedRecheckTransaction(tx)
@@ -459,6 +463,7 @@ func (s *EmbeddedDoltStore) initSchema(ctx context.Context) error {
 	// embedded open (OpenReadOnly) already guards this; the writable open did
 	// not. Runs after the USE switch so the version read resolves against the
 	// target database.
+	defer func() { s.metadataIndexes.Store(uint32(issueops.LoadMetadataIndexes(ctx, conn))) }()
 	if err := schema.CheckForwardDrift(ctx, conn); err != nil {
 		return err
 	}

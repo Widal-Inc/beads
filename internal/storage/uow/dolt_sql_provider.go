@@ -60,6 +60,7 @@ type doltSQLProvider struct {
 	// eventsJournalEnabled activates the durable events journal for THIS
 	// provider instance only. See SetEventsJournalEnabled.
 	eventsJournalEnabled atomic.Bool
+	metadataIndexes      issueops.MetadataIndexes
 }
 
 // SetEventsJournalEnabled activates the durable events journal for every unit
@@ -206,9 +207,10 @@ func (p *doltSQLProvider) BeginTx(ctx context.Context) (Tx, error) {
 	// bound and released the same way; Commit takes what it recorded once the
 	// transaction has committed.
 	return &doltServerTx{
-		conn:              conn,
-		clearJournalScope: issueops.ScopeEventsJournalTransaction(conn, p.eventsJournalEnabled.Load()),
-		clearRecheckScope: issueops.ScopeBlockedRecheckTransaction(conn),
+		conn:                 conn,
+		clearJournalScope:    issueops.ScopeEventsJournalTransaction(conn, p.eventsJournalEnabled.Load()),
+		clearRecheckScope:    issueops.ScopeBlockedRecheckTransaction(conn),
+		clearMetadataIndexes: issueops.ScopeMetadataIndexesTransaction(conn, p.metadataIndexes),
 	}, nil
 }
 
@@ -795,6 +797,7 @@ func openAndInitSchema(ctx context.Context, ep proxy.Endpoint, database, rootUse
 	return &doltSQLProvider{
 		defaultBranch:     defaultBranch,
 		db:                dbConn,
+		metadataIndexes:   issueops.LoadMetadataIndexes(ctx, dbConn),
 		serverEndpoint:    "tcp:" + ep.Address(),
 		teamServer:        teamServer,
 		expectedProjectID: expectedProjectID,

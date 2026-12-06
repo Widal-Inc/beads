@@ -226,6 +226,8 @@ func (s *EmbeddedDoltStore) Branch(ctx context.Context, name string) error {
 }
 
 func (s *EmbeddedDoltStore) Checkout(ctx context.Context, branch string) error {
+	// A branch may carry an older schema; reopen to opt back into indexes.
+	s.metadataIndexes.Store(0)
 	return s.withMutatingDBConn(ctx, func(db versioncontrolops.DBConn) error {
 		return versioncontrolops.CheckoutBranch(ctx, db, branch)
 	})

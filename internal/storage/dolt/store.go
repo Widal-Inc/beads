@@ -318,6 +318,7 @@ type DoltStore struct {
 	// eventsJournalEnabled activates the durable events journal for THIS store
 	// instance only (storage.EventsJournalConfigurer); never process-global.
 	eventsJournalEnabled atomic.Bool
+	metadataIndexes      atomic.Uint32
 	connStr              string       // Connection string for reconnection
 	cfg                  *Config      // Config this store was opened with (rebuildPoolAfterMigration)
 	serverEndpoint       string       // Exact endpoint bound to bootstrap reset authority
@@ -1046,6 +1047,8 @@ func (s *DoltStore) withReadTx(ctx context.Context, fn func(tx *sql.Tx) error) e
 			return fmt.Errorf("begin read tx: %w", err)
 		}
 		defer func() { _ = tx.Rollback() }()
+		clearIndexes := issueops.ScopeMetadataIndexesTransaction(tx, issueops.MetadataIndexes(s.metadataIndexes.Load()))
+		defer clearIndexes()
 		return fn(tx)
 	})
 }
@@ -1160,6 +1163,8 @@ func (s *DoltStore) withReadTxLongTimeout(ctx context.Context, fn func(tx *sql.T
 			return fmt.Errorf("begin read tx: %w", err)
 		}
 		defer func() { _ = tx.Rollback() }()
+		clearIndexes := issueops.ScopeMetadataIndexesTransaction(tx, issueops.MetadataIndexes(s.metadataIndexes.Load()))
+		defer clearIndexes()
 		return fn(tx)
 	})
 }
@@ -1263,6 +1268,8 @@ func (s *DoltStore) commitWriteTx(ctx context.Context, fn func(tx *sql.Tx) error
 	if err != nil {
 		return issueops.BlockedRecheck{}, fmt.Errorf("begin write tx: %w", err)
 	}
+	clearIndexes := issueops.ScopeMetadataIndexesTransaction(tx, issueops.MetadataIndexes(s.metadataIndexes.Load()))
+	defer clearIndexes()
 	clearJournalScope := s.scopeEventsJournalTransaction(tx)
 	defer clearJournalScope()
 	clearRecheckScope := issueops.ScopeBlockedRecheckTransaction(tx)
@@ -2191,6 +2198,7 @@ func newServerMode(ctx context.Context, cfg *Config) (*DoltStore, error) {
 
 	// Ownership of db transfers to the returned store; suppress the deferred
 	// close above. Must be the last thing before the success return.
+	store.metadataIndexes.Store(uint32(issueops.LoadMetadataIndexes(ctx, store.db)))
 	storeReady = true
 	return store, nil
 }
@@ -5283,6 +5291,7 @@ func (s *DoltStore) Checkout(ctx context.Context, branch string) (retErr error) 
 	if err := versioncontrolops.CheckoutBranch(ctx, conn, branch); err != nil {
 		return err
 	}
+	s.metadataIndexes.Store(uint32(issueops.LoadMetadataIndexes(ctx, conn)))
 	s.branch = branch
 	return nil
 }
