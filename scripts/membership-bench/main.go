@@ -296,7 +296,12 @@ func checkHistoricalMetadata(db *sql.DB, indexed bool) {
 func seed(db *sql.DB, table string, n, offset int) {
 	start := time.Now()
 	if bulkLoad {
-		bulkSeed(db, table, n, offset)
+		// Bound the engine's per-statement edit buffer. A single 828k-row LOAD
+		// grows disproportionately expensive; batching changes only fixture setup.
+		for begin := 0; begin < n; begin += 50000 {
+			bulkSeed(db, table, min(50000, n-begin), offset+begin, offset != 0)
+			fmt.Printf("seed progress %s %d/%d\n", table, min(begin+50000, n), n)
+		}
 		fmt.Printf("bulk seed %s %d ms=%.3f\n", table, n, float64(time.Since(start).Microseconds())/1000)
 		return
 	}
@@ -423,12 +428,12 @@ func caps(enabled bool) issueops.MetadataIndexes {
 	return 0
 }
 
-func bulkSeed(db *sql.DB, table string, n, offset int) {
+func bulkSeed(db *sql.DB, table string, n, offset int, closedOnly bool) {
 	var data strings.Builder
 	for j := 0; j < n; j++ {
 		i := j + offset
 		status := "closed"
-		if offset == 0 && i%100 >= 92 {
+		if !closedOnly && i%100 >= 92 {
 			status = "open"
 		}
 		root := fmt.Sprintf("root-%d", i/8)
