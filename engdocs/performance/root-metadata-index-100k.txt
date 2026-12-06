@@ -1,0 +1,77 @@
+fixture=membership_bench_1796540132030852271 rows=100000 history10x=false
+old-schema capabilities: 0
+unrelated migration lineage fallback PASS
+bulk seed issues 100000 ms=48570.455
+bulk seed wisps 10000 ms=1551.973
+relations issues deps=150000 labels=100000 comments=10000 ms=69079.910
+relations wisps deps=15000 labels=10000 comments=1000 ms=2792.849
+semantic parity indexed=false PASS
+write insert issues indexed=false mean_ms=15.816
+write update issues indexed=false mean_ms=10.006
+write insert wisps indexed=false mean_ms=8.555
+write update wisps indexed=false mean_ms=7.227
+CLI list indexed=false mean_ms=1894.337 matches=8 cpu_ticks_per_call=228.333
+CLI query indexed=false mean_ms=1886.526 matches=16 cpu_ticks_per_call=242.000
+2026/12/06 07:57:55 schema: ignored_schema_migrations is tracked at HEAD on this database, which permanently wedges `bd dolt pull`; untracking it and preserving its rows (gastownhall/beads#4356)
+migration_ms=14629.703 capabilities=3
+semantic parity indexed=true PASS
+semantic parity indexed=true PASS
+PLAN issues indexed=false
+Project 
+ ├─ columns: [issues.id] 
+ └─ Sort(issues.priority ASC, issues.created_at DESC, issues.id ASC) 
+     └─ Filter 
+         ├─ (json_unquote(json_extract(issues.metadata, '$."gc.root_bead_id"')) = 'root-target') 
+         └─ Table 
+             ├─ name: issues 
+             └─ columns: [id priority created_at metadata] 
+read issues indexed=false median_ms=2613.287 pmax_ms=5791.184 cpu_ticks_per_read=319.500
+PLAN issues indexed=true
+Project 
+ ├─ columns: [issues.id] 
+ └─ Sort(issues.priority ASC, issues.created_at DESC, issues.id ASC) 
+     └─ Filter 
+         ├─ (json_unquote(json_extract(issues.metadata, '$."gc.root_bead_id"')) = 'root-target') 
+         └─ IndexedTableAccess(issues) 
+             ├─ index: [issues.metadata_root_bead_id] 
+             ├─ filters: [{[root-target, root-target]}] 
+             └─ columns: [id priority created_at metadata metadata_root_bead_id] 
+read issues indexed=true median_ms=12.277 pmax_ms=72.358 cpu_ticks_per_read=2.250
+PLAN wisps indexed=false
+Project 
+ ├─ columns: [wisps.id] 
+ └─ Sort(wisps.priority ASC, wisps.created_at DESC, wisps.id ASC) 
+     └─ Filter 
+         ├─ (json_unquote(json_extract(wisps.metadata, '$."gc.root_bead_id"')) = 'root-target') 
+         └─ Table 
+             ├─ name: wisps 
+             └─ columns: [id priority created_at metadata] 
+read wisps indexed=false median_ms=683.985 pmax_ms=795.085 cpu_ticks_per_read=54.750
+PLAN wisps indexed=true
+Project 
+ ├─ columns: [wisps.id] 
+ └─ Sort(wisps.priority ASC, wisps.created_at DESC, wisps.id ASC) 
+     └─ Filter 
+         ├─ (json_unquote(json_extract(wisps.metadata, '$."gc.root_bead_id"')) = 'root-target') 
+         └─ IndexedTableAccess(wisps) 
+             ├─ index: [wisps.metadata_root_bead_id] 
+             ├─ filters: [{[root-target, root-target]}] 
+             └─ columns: [id priority created_at metadata metadata_root_bead_id] 
+read wisps indexed=true median_ms=7.407 pmax_ms=172.162 cpu_ticks_per_read=2.000
+classic list counts indexed=false mean_ms=5568.688 matches=16 cpu_ticks_per_read=598.667
+classic list counts indexed=true mean_ms=164.975 matches=16 cpu_ticks_per_read=45.667
+repository list counts indexed=false mean_ms=3711.168 matches=16 cpu_ticks_per_read=479.667
+repository list counts indexed=true mean_ms=160.939 matches=16 cpu_ticks_per_read=13.667
+classic query counts indexed=false mean_ms=3397.390 matches=16 cpu_ticks_per_read=437.000
+classic query counts indexed=true mean_ms=96.828 matches=16 cpu_ticks_per_read=9.667
+repository query counts indexed=false mean_ms=3143.190 matches=16 cpu_ticks_per_read=392.667
+repository query counts indexed=true mean_ms=156.388 matches=16 cpu_ticks_per_read=14.000
+CLI list indexed=true mean_ms=434.833 matches=8 cpu_ticks_per_call=6.333
+CLI query indexed=true mean_ms=338.702 matches=16 cpu_ticks_per_call=10.000
+write insert issues indexed=true mean_ms=14.736
+write update issues indexed=true mean_ms=13.156
+write insert wisps indexed=true mean_ms=10.330
+write update wisps indexed=true mean_ms=9.206
+semantic parity indexed=false PASS
+rollback capabilities: 0
+PASS: old schema, upgrade, replay, parity, writes, rollback

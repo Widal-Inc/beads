@@ -1,0 +1,106 @@
+fixture=membership_bench_1796543120842526006 rows=100000 history10x=true
+old-schema capabilities: 0
+unrelated migration lineage fallback PASS
+seed progress issues 50000/100000
+seed progress issues 100000/100000
+bulk seed issues 100000 ms=79900.000
+seed progress wisps 10000/10000
+bulk seed wisps 10000 ms=6510.155
+seed progress issues 50000/828000
+seed progress issues 100000/828000
+seed progress issues 150000/828000
+seed progress issues 200000/828000
+seed progress issues 250000/828000
+seed progress issues 300000/828000
+seed progress issues 350000/828000
+seed progress issues 400000/828000
+seed progress issues 450000/828000
+seed progress issues 500000/828000
+seed progress issues 550000/828000
+seed progress issues 600000/828000
+seed progress issues 650000/828000
+seed progress issues 700000/828000
+seed progress issues 750000/828000
+seed progress issues 800000/828000
+seed progress issues 828000/828000
+bulk seed issues 828000 ms=601280.199
+seed progress wisps 50000/82800
+seed progress wisps 82800/82800
+bulk seed wisps 82800 ms=14498.860
+relations issues deps=150000 labels=100000 comments=10000 ms=104231.394
+relations wisps deps=15000 labels=10000 comments=1000 ms=17565.536
+historical oversized metadata indexed=false PASS
+semantic parity indexed=false PASS
+write insert issues indexed=false mean_ms=27.949
+write update issues indexed=false mean_ms=22.934
+write insert wisps indexed=false mean_ms=31.760
+write update wisps indexed=false mean_ms=22.467
+CLI list indexed=false TIMEOUT elapsed_ms=32272.646; unindexed CLI JSON unavailable
+CLI query indexed=false TIMEOUT elapsed_ms=32615.039; unindexed CLI JSON unavailable
+2026/12/06 09:01:16 schema: ignored_schema_migrations is tracked at HEAD on this database, which permanently wedges `bd dolt pull`; untracking it and preserving its rows (gastownhall/beads#4356)
+migration_ms=153762.615 capabilities=3
+historical oversized metadata indexed=true PASS
+semantic parity indexed=true PASS
+semantic parity indexed=true PASS
+PLAN issues indexed=false
+Project 
+ ├─ columns: [issues.id] 
+ └─ Sort(issues.priority ASC, issues.created_at DESC, issues.id ASC) 
+     └─ Filter 
+         ├─ (json_unquote(json_extract(issues.metadata, '$."gc.root_bead_id"')) = 'root-target') 
+         └─ Table 
+             ├─ name: issues 
+             └─ columns: [id priority created_at metadata] 
+read issues indexed=false median_ms=70894.787 pmax_ms=70894.787 cpu_ticks_per_read=6303.000
+PLAN issues indexed=true
+Project 
+ ├─ columns: [issues.id] 
+ └─ Sort(issues.priority ASC, issues.created_at DESC, issues.id ASC) 
+     └─ Filter 
+         ├─ (json_unquote(json_extract(issues.metadata, '$."gc.root_bead_id"')) = 'root-target') 
+         └─ IndexedTableAccess(issues) 
+             ├─ index: [issues.metadata_root_bead_id] 
+             ├─ filters: [{[root-target, root-target]}] 
+             └─ columns: [id priority created_at metadata metadata_root_bead_id] 
+read issues indexed=true median_ms=4.571 pmax_ms=4.571 cpu_ticks_per_read=0.000
+PLAN wisps indexed=false
+Project 
+ ├─ columns: [wisps.id] 
+ └─ Sort(wisps.priority ASC, wisps.created_at DESC, wisps.id ASC) 
+     └─ Filter 
+         ├─ (json_unquote(json_extract(wisps.metadata, '$."gc.root_bead_id"')) = 'root-target') 
+         └─ Table 
+             ├─ name: wisps 
+             └─ columns: [id priority created_at metadata] 
+read wisps indexed=false median_ms=12788.764 pmax_ms=12788.764 cpu_ticks_per_read=641.000
+PLAN wisps indexed=true
+Project 
+ ├─ columns: [wisps.id] 
+ └─ Sort(wisps.priority ASC, wisps.created_at DESC, wisps.id ASC) 
+     └─ Filter 
+         ├─ (json_unquote(json_extract(wisps.metadata, '$."gc.root_bead_id"')) = 'root-target') 
+         └─ IndexedTableAccess(wisps) 
+             ├─ index: [wisps.metadata_root_bead_id] 
+             ├─ filters: [{[root-target, root-target]}] 
+             └─ columns: [id priority created_at metadata metadata_root_bead_id] 
+read wisps indexed=true median_ms=3.277 pmax_ms=3.277 cpu_ticks_per_read=0.500
+classic list counts indexed=false mean_ms=79208.151 matches=16 cpu_ticks_per_read=6687.000
+classic list counts indexed=true mean_ms=366.596 matches=16 cpu_ticks_per_read=33.000
+repository list counts indexed=false mean_ms=33458.758 matches=16 cpu_ticks_per_read=4684.000
+repository list counts indexed=true mean_ms=107.500 matches=16 cpu_ticks_per_read=21.000
+classic query counts indexed=false mean_ms=17863.031 matches=16 cpu_ticks_per_read=2615.000
+classic query counts indexed=true mean_ms=60.546 matches=16 cpu_ticks_per_read=6.000
+repository query counts indexed=false mean_ms=16281.366 matches=16 cpu_ticks_per_read=2499.000
+repository query counts indexed=true mean_ms=68.577 matches=16 cpu_ticks_per_read=7.000
+CLI list indexed result IDs verified; pre-migration CLI JSON comparison unavailable after timeout
+CLI list indexed=true mean_ms=363.354 matches=8 cpu_ticks_per_call=4.000
+CLI query indexed result IDs verified; pre-migration CLI JSON comparison unavailable after timeout
+CLI query indexed=true mean_ms=304.191 matches=16 cpu_ticks_per_call=11.000
+write insert issues indexed=true mean_ms=14.608
+write update issues indexed=true mean_ms=11.096
+write insert wisps indexed=true mean_ms=17.027
+write update wisps indexed=true mean_ms=8.873
+semantic parity indexed=false PASS
+rollback capabilities: 0
+historical oversized metadata indexed=false PASS
+PASS: old schema, upgrade, replay, parity, writes, rollback

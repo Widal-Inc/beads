@@ -66,6 +66,12 @@ This project uses bd (beads) for issue tracking.
 * **Messaging:** Message issue type with threading (`--thread`), ephemeral lifecycle, and mail delegation.
 * **Graph Links:** `relates-to`, `duplicates`, `supersedes`, and `replies-to` for knowledge graphs.
 
+On this release line, equality filters for `gc.root_bead_id` use a metadata
+index after schema upgrade, for example
+`bd list --all --metadata-field gc.root_bead_id=bd-example`. Results and ordering
+stay the same; stores with older schemas continue to use JSON filtering.
+See [compatibility and benchmark evidence](engdocs/performance/root-metadata-index.md).
+
 ## 📖 Essential Commands
 
 On this release line, direct server-mode opens connect to the selected database
