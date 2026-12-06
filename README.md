@@ -68,6 +68,11 @@ This project uses bd (beads) for issue tracking.
 
 ## 📖 Essential Commands
 
+On this release line, direct server-mode opens connect to the selected database
+before probing for database creation. An existing database needs one fewer
+MySQL session and no `SHOW DATABASES` request. Missing databases still require
+explicit initialization. See the [backport scope and measurement recipe](scripts/bench-server-open/README.md).
+
 | Command | Action |
 | --- | --- |
 | `bd ready` | List tasks with no open blockers. |
