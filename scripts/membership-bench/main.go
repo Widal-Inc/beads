@@ -188,8 +188,12 @@ func main() {
 	}
 	// Replaying the new DDL proves idempotence after either ALTER has succeeded.
 	for i := 0; i < 2; i++ {
-		file(db, "internal/storage/schema/migrations/0067_index_root_metadata.up.sql")
-		file(db, "internal/storage/schema/migrations/ignored/0027_index_root_metadata.up.sql")
+		body, err := schema.RootMetadataMigrationSQL("issues")
+		must(err)
+		call(db, body)
+		body, err = schema.RootMetadataMigrationSQL("wisps")
+		must(err)
+		call(db, body)
 	}
 	semantics(db, true)
 	exec(db, "SET collation_connection='utf8mb4_0900_ai_ci'")
@@ -273,10 +277,10 @@ func main() {
 	cliBench(name, *port, *reps, true)
 	writeBench(db, true)
 	// Roll back both DDLs and their cursors, then prove generic queries still work.
-	file(db, "internal/storage/schema/migrations/0067_index_root_metadata.down.sql")
+	exec(db, "ALTER TABLE issues DROP INDEX idx_issues_root_metadata, DROP COLUMN metadata_root_bead_id")
 	exec(db, "ALTER TABLE wisps DROP INDEX idx_wisps_root_metadata, DROP COLUMN metadata_root_bead_id")
-	exec(db, "DELETE FROM schema_migrations WHERE version=67")
-	exec(db, "DELETE FROM ignored_schema_migrations WHERE version=27")
+	exec(db, "DELETE FROM local_metadata WHERE `key` LIKE 'schema.root_metadata.%'")
+	exec(db, "DELETE FROM metadata WHERE `key` LIKE 'schema.root_metadata.%'")
 	semantics(db, false)
 	fmt.Println("rollback capabilities:", issueops.LoadMetadataIndexes(ctx, db))
 	checkHistoricalMetadata(db, false)

@@ -7,9 +7,9 @@ import (
 	"github.com/steveyegge/beads/internal/types"
 )
 
-// MetadataIndexes describes the independent durable and clone-local migrations.
+// MetadataIndexes describes independent durable and clone-local migrations.
 // Cache this at store open; a store opened on an older schema simply keeps JSON
-// predicates. A failed cursor read also falls back without changing results.
+// predicates. A failed marker read also falls back without changing results.
 type MetadataIndexes uint32
 
 const (
@@ -17,23 +17,23 @@ const (
 	WispsRootMetadataIndex
 )
 
-// Match the frozen migration identity, not just its version: another release
-// lineage can use versions 67/27 for unrelated DDL. These hashes are pinned to
-// the embedded migration SQL by the schema compatibility test.
+// The backport records content-addressed completion in existing metadata,
+// leaving upstream numbered migration space untouched. Hashes are pinned to the
+// embedded extension SQL by the schema compatibility test.
 const (
 	RootMetadataIssuesMigrationHash = "2a4188063ab2a11e380309f2b79a76388beee068cbe868a02c5191808d05a746"
 	RootMetadataWispsMigrationHash  = "968e9c968616591902bc2e8e3459e40ca0e8fad2ba61088c5f33b9a7b781d480"
 )
 
-// LoadMetadataIndexes reads existing migration cursors once when a store opens.
-// A missing or unreadable cursor leaves that tier on generic JSON predicates.
+// LoadMetadataIndexes reads existing migration markers once when a store opens.
+// A missing or unreadable marker leaves that tier on generic JSON predicates.
 func LoadMetadataIndexes(ctx context.Context, db DBTX) MetadataIndexes {
 	var c MetadataIndexes
 	var hash string
-	if err := db.QueryRowContext(ctx, "SELECT content_hash FROM schema_migrations WHERE version = 67").Scan(&hash); err == nil && hash == RootMetadataIssuesMigrationHash {
+	if err := db.QueryRowContext(ctx, "SELECT value FROM metadata WHERE `key` = ?", "schema.root_metadata.issues."+RootMetadataIssuesMigrationHash).Scan(&hash); err == nil && hash == "1" {
 		c |= IssuesRootMetadataIndex
 	}
-	if err := db.QueryRowContext(ctx, "SELECT content_hash FROM ignored_schema_migrations WHERE version = 27").Scan(&hash); err == nil && hash == RootMetadataWispsMigrationHash {
+	if err := db.QueryRowContext(ctx, "SELECT value FROM local_metadata WHERE `key` = ?", "schema.root_metadata.wisps."+RootMetadataWispsMigrationHash).Scan(&hash); err == nil && hash == "1" {
 		c |= WispsRootMetadataIndex
 	}
 	return c

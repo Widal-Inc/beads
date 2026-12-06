@@ -7,9 +7,12 @@ avoiding a JSON scan of closed history. This change is for
 
 ## Design and compatibility
 
-Migration 0067 adds `issues.metadata_root_bead_id` and its secondary index.
-Ignored migration 0027 independently adds the same shape to `wisps`, including
-on fresh clones whose durable migration cursor arrives already current.
+The release backport adds `issues.metadata_root_bead_id` and its secondary
+index through content-addressed, idempotent DDL in
+`internal/storage/schema/extensions/`. It independently adds the same shape
+to `wisps`, including on fresh clones whose durable cursor arrives current.
+Neither numbered migration series advances: the release remains at main 66
+and ignored 26, leaving upstream's own migrations free to run on upgrade.
 Each is a stored generated `VARCHAR(255)` with explicit `utf8mb4_bin`
 collation and the expression `LEFT(JSON_UNQUOTE(JSON_EXTRACT(metadata,
 '$."gc.root_bead_id"')), 255)`.
@@ -21,15 +24,22 @@ arrays, numbers, booleans, JSON null, absent keys, case and trailing spaces
 keep their existing behavior. Has-key filters and all other metadata keys
 retain their existing SQL.
 
-At open, each store/provider reads the content hashes of migrations 67 and
-27 from the two existing cursors and caches independent capability bits. A
-matching version number in an unrelated release lineage cannot enable the
-index: the hash must match the frozen SQL. Missing, NULL, mismatched or
-unreadable hashes keep the JSON path. Transaction scopes share those bits
-with the classic and repository query builders without catalog probes or
-version reads during lookups. These are two extra small cursor reads at open. Checkout refreshes
-or invalidates capabilities; switching a unit of work's database invalidates
-them. Reopen stores after out-of-band schema changes.
+At open, each store/provider reads two content-addressed completion markers
+and caches independent capability bits. The issues marker is stored in existing
+versioned `metadata`, committed with its schema, so checking out an older branch
+cannot enable an absent index. The wisps marker is in existing `local_metadata`,
+matching that tier's local lifetime. Missing or unreadable markers keep the JSON
+path. The exact SQL hashes are pinned by a compatibility test; another release's
+numbered migration cannot enable these capabilities. No new table or field is
+needed. The schema-convergence gate checks the same two markers, so a store at
+66/26 still installs the backport. A missing local marker replays guarded DDL.
+Pending DDL refuses dirty user rows in the affected tier or the durable marker
+table before running any numbered migration.
+
+Transaction scopes share cached bits with classic and repository query builders
+without catalog probes or migration reads during lookups. Checkout refreshes or
+invalidates capabilities; switching a unit of work's database invalidates them.
+Reopen stores after out-of-band schema changes.
 
 The index is maintained by Dolt when metadata is inserted, replaced, merged,
 updated or removed; no extra application write or schema field enters the
@@ -54,16 +64,21 @@ unchanged. A similarly named column on an unrelated table remains visible.
 
 A binary rollback alone retains the generated columns and indexes. Older
 conflict resolvers try to assign the generated column and can fail even when
-ordinary reads and writes work. The old binary's forward-schema guard also
-refuses the newer durable cursor by default. Follow the repository's normal
-coordinated schema rollback procedure rather than bypassing that guard
-silently; remove the generated columns before restoring an older resolver.
+ordinary reads and writes work. The release backport leaves the numbered cursor
+at 66, so an old binary's forward-schema guard does not detect this extension.
+Use a coordinated schema rollback: stop store users, drop both generated columns
+and indexes, remove the exact completion keys from `metadata` and
+`local_metadata`, commit the durable changes, then restore the old resolver.
+Do not delete upstream numbered cursor rows. The disposable benchmark proves
+that generic JSON lookups still work after dropping this additive schema.
+Existing store handles must be closed before changing schema. No release or
+deployment is part of this change.
 
-For a disposable fixture, the harness drops both generated columns and
-indexes, removes exactly cursor rows 67 and 27, and proves old-schema JSON
-lookups work again. This is evidence of the additive schema's reversibility,
-not an automated production rollback command. Existing store handles must be
-closed before changing schema. No release or deployment is part of this change.
+The compatibility proof below establishes opening with upstream, numbered
+migration application, row preservation, and ordinary membership reads. It does
+not certify upstream's older conflict resolvers against generated columns. An
+upstream port must carry this PR's resolver and presentation fixes too; a schema
+patch alone is not a complete upstream performance feature.
 
 ## Repeatable evidence
 
@@ -332,3 +347,50 @@ embedded conflict test, and its applicable final gates. Prior full-suite
 limitations remain separate; no all-green suite result is claimed.
 Commands, results and retained probe paths are in the
 [validation log](root-metadata-index-validation.txt).
+
+## Collision-free backport and upstream upgrade repair
+
+The former unmerged 0067/0027 root-index files are removed. Their byte-identical
+DDL now lives in `schema/extensions/`, keyed by its existing SHA-256 identities.
+No shipped release migration is edited. Earlier scratch stores made by the
+unmerged numbered version should be recreated; this is not a live-store cursor
+repair or a deployment of the backport.
+
+`root-metadata-upstream.patch` is a separate schema-port artifact for upstream
+`c9d5848a9f844883f269ec59442bb95a0fdc5311`. It adds main 0075 and ignored 0032,
+records the same completion identities, and supplies the fresh-CLI direct-DDL
+override. It applies cleanly to that source (`git apply --cached --check` with an
+alternate index initialized from that exact commit). These numbers are relative
+to this pinned source and must be rechecked before an upstream submission. The
+artifact is stored as a patch and does not consume those ordinals on the release
+line. It is a schema-port artifact, not a posted upstream PR or a replacement
+for contributor PR #4289.
+
+A reproducible probe is committed at `scripts/root-metadata-upgrade/main.go`:
+
+```sh
+go run -tags gms_pure_go ./scripts/root-metadata-upgrade \
+  --port 18465 --upstream-bd /absolute/path/to/pinned-upstream/bd
+```
+
+Use a disposable Dolt 2.7.3 server, its own data directory, and a canonical
+`make install SKIP_UPDATE_CHECK=1 INSTALL_DIR=...` build of that upstream source.
+The probe reconstructs populated schema 66/26, installs the release backport,
+checks all original columns of 180 issues and 180 wisps, branch-specific
+capability fallback, partial-DDL/missing-marker replay, dirty-user-data refusal
+and no-op reopen. It then actually invokes upstream `bd migrate`, `bd list` and
+`bd query` against the same server/store. It requires upstream cursors 74/31,
+all eight main rows 67–74 and five ignored rows 27–31, the new revision and
+version/tombstone surfaces, unchanged complete original rows and timestamps,
+both forced-index lookups, 20 exact list members and 40 exact mixed query members.
+The fixture includes absent/JSON-null/scalar roots, case and trailing-space
+variants, and long multibyte values. Its uniquely named database is dropped
+through SQL even on assertion failure; only generated CLI workspace files remain.
+Add `--upstream-index-migration` for a canonical upstream binary built with the
+separate 0075/0032 artifact; this also requires those new cursor maxima.
+
+The original 100k/10x-history query/write measurements above predate this repair.
+They remain evidence for the identical DDL and unchanged query/resolver paths;
+they are not new measurements of this completion-marker implementation. Current
+repair command results and source identities are recorded in
+`root-metadata-index-validation.txt`.

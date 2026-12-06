@@ -24,8 +24,8 @@ func TestMetadataIndexesIndependentCursorsAndScopedFallback(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer db.Close()
-			m.ExpectQuery(regexp.QuoteMeta("SELECT content_hash FROM schema_migrations WHERE version = 67")).WillReturnRows(sqlmock.NewRows([]string{"v"}).AddRow(tc.main))
-			m.ExpectQuery(regexp.QuoteMeta("SELECT content_hash FROM ignored_schema_migrations WHERE version = 27")).WillReturnRows(sqlmock.NewRows([]string{"v"}).AddRow(tc.ignored))
+			m.ExpectQuery(regexp.QuoteMeta("SELECT value FROM metadata WHERE `key` = ?")).WithArgs("schema.root_metadata.issues." + RootMetadataIssuesMigrationHash).WillReturnRows(sqlmock.NewRows([]string{"v"}).AddRow(markerValue(tc.main)))
+			m.ExpectQuery(regexp.QuoteMeta("SELECT value FROM local_metadata WHERE `key` = ?")).WithArgs("schema.root_metadata.wisps." + RootMetadataWispsMigrationHash).WillReturnRows(sqlmock.NewRows([]string{"v"}).AddRow(markerValue(tc.ignored)))
 			caps := LoadMetadataIndexes(t.Context(), db)
 			if caps != tc.want {
 				t.Fatalf("caps=%v want %v", caps, tc.want)
@@ -62,12 +62,19 @@ func TestMetadataIndexesUnavailableCursorsUseJSON(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer db.Close()
-	m.ExpectQuery(regexp.QuoteMeta("SELECT content_hash FROM schema_migrations WHERE version = 67")).WillReturnError(errors.New("old store"))
-	m.ExpectQuery(regexp.QuoteMeta("SELECT content_hash FROM ignored_schema_migrations WHERE version = 27")).WillReturnRows(sqlmock.NewRows([]string{"v"}).AddRow(nil))
+	m.ExpectQuery(regexp.QuoteMeta("SELECT value FROM metadata WHERE `key` = ?")).WithArgs("schema.root_metadata.issues." + RootMetadataIssuesMigrationHash).WillReturnError(errors.New("old store"))
+	m.ExpectQuery(regexp.QuoteMeta("SELECT value FROM local_metadata WHERE `key` = ?")).WithArgs("schema.root_metadata.wisps." + RootMetadataWispsMigrationHash).WillReturnRows(sqlmock.NewRows([]string{"v"}).AddRow(nil))
 	if caps := LoadMetadataIndexes(t.Context(), db); caps != 0 {
 		t.Fatalf("caps=%v", caps)
 	}
 	if err := m.ExpectationsWereMet(); err != nil {
 		t.Fatal(err)
 	}
+}
+
+func markerValue(hash string) string {
+	if hash == RootMetadataIssuesMigrationHash || hash == RootMetadataWispsMigrationHash {
+		return "1"
+	}
+	return hash
 }

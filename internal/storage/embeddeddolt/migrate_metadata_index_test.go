@@ -40,12 +40,32 @@ func TestEmbeddedRootMetadataIndexUpgradeAndUpdates(t *testing.T) {
 	// Commit the populated old schema before the upgrade's dirty-table guard.
 	mustDrain(t, ctx, db, "CALL DOLT_ADD('-A')")
 	mustDrain(t, ctx, db, "CALL DOLT_COMMIT('-m','old schema metadata fixture')")
+	mustDrain(t, ctx, db, "CALL DOLT_BRANCH('before_root_index')")
 	if _, err := schema.MigrateUp(ctx, db); err != nil {
 		t.Fatal(err)
 	}
 	caps := issueops.LoadMetadataIndexes(ctx, db)
 	if caps != issueops.IssuesRootMetadataIndex|issueops.WispsRootMetadataIndex {
 		t.Fatalf("missing independent capabilities: %v", caps)
+	}
+	for cursor, want := range map[string]int{"schema_migrations": 66, "ignored_schema_migrations": 26} {
+		var got int
+		if err := db.QueryRowContext(ctx, "SELECT MAX(version) FROM "+cursor).Scan(&got); err != nil || got != want {
+			t.Fatalf("backport consumed upstream ordinals: %s=%d, want %d: %v", cursor, got, want, err)
+		}
+	}
+	// The durable marker follows its schema across a branch switch; an old
+	// durable branch must use JSON fallback. Local state can require replay.
+	mustDrain(t, ctx, db, "CALL DOLT_CHECKOUT('before_root_index')")
+	if got := issueops.LoadMetadataIndexes(ctx, db); got&issueops.IssuesRootMetadataIndex != 0 {
+		t.Fatalf("old durable branch enabled nonexistent index: %v", got)
+	}
+	mustDrain(t, ctx, db, "CALL DOLT_CHECKOUT('main')")
+	if got := issueops.LoadMetadataIndexes(ctx, db); got&issueops.IssuesRootMetadataIndex == 0 {
+		t.Fatalf("indexed branch lost its durable capability: %v", got)
+	}
+	if _, err := schema.MigrateUp(ctx, db); err != nil {
+		t.Fatal(err)
 	}
 	for _, tables := range []sqlbuild.FilterTables{sqlbuild.IssuesFilterTables, sqlbuild.WispsFilterTables} {
 		var count int

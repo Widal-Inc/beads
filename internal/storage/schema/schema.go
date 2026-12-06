@@ -593,6 +593,9 @@ func AllMigrationsSQL() string {
 		fmt.Fprintf(&b, "\nINSERT IGNORE INTO %s (version, content_hash) VALUES (%d, '%s');\n",
 			mainSource.cursorTable, f.version, hex.EncodeToString(sum[:]))
 	}
+	// The release backport does not advance either numbered cursor.
+	b.WriteString(cliRootMetadataIssues)
+	fmt.Fprintf(&b, "\nREPLACE INTO metadata (`key`, value) VALUES ('%s', '1');\n", rootMetadataMigrationKey("issues"))
 	return b.String()
 }
 
@@ -786,6 +789,23 @@ func migrateUpAfterReconcile(ctx context.Context, db DBConn, seedChanged bool) (
 	if len(touchedDirtyTables) > 0 {
 		return 0, &DirtyTablesError{Tables: touchedDirtyTables}
 	}
+	rootPending, err := pendingRootMetadataMigrations(ctx, db)
+	if err != nil {
+		return 0, err
+	}
+	for _, table := range rootPending {
+		if _, dirty := dirtyBeforeAll[table]; dirty {
+			touchedDirtyTables = append(touchedDirtyTables, table)
+		}
+	}
+	if len(rootPending) > 0 && rootPending[0] == "issues" {
+		if _, dirty := dirtyBeforeAll["metadata"]; dirty {
+			touchedDirtyTables = append(touchedDirtyTables, "metadata")
+		}
+	}
+	if len(touchedDirtyTables) > 0 {
+		return 0, &DirtyTablesError{Tables: touchedDirtyTables}
+	}
 	dirtyBeforeSignatures, err := dirtyTableSignatures(ctx, db, dirtyBefore)
 	if err != nil {
 		return 0, fmt.Errorf("reading pre-migration dirty table diffs: %w", err)
@@ -872,6 +892,11 @@ func migrateUpAfterReconcile(ctx context.Context, db DBConn, seedChanged bool) (
 	if err != nil {
 		return applied, fmt.Errorf("ignored migrations: %w", err)
 	}
+	rootApplied, err := migrateRootMetadataIndexes(ctx, db, rootPending)
+	if err != nil {
+		return applied, err
+	}
+	applied += rootApplied
 	if err := unstageIgnoredTables(ctx, db); err != nil {
 		return applied, fmt.Errorf("unstaging ignored migration tables: %w", err)
 	}
@@ -935,7 +960,12 @@ func migrationWorkNeeded(ctx context.Context, db DBConn) (bool, error) {
 	if !hasIgnoredHash {
 		return true, nil
 	}
-	return needsBackfilledCustomStatusesCustomTypes(ctx, db)
+	needed, err := needsBackfilledCustomStatusesCustomTypes(ctx, db)
+	if err != nil || needed {
+		return needed, err
+	}
+	pending, err := pendingRootMetadataMigrations(ctx, db)
+	return len(pending) > 0, err
 }
 
 func committableDirtyTables(ctx context.Context, db DBConn) (map[string]dirtyTableState, error) {

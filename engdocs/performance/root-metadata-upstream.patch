@@ -1,0 +1,65 @@
+diff --git a/internal/storage/schema/cli_migrations.go b/internal/storage/schema/cli_migrations.go
+index 3ece0cabf..725a6e636 100644
+--- a/internal/storage/schema/cli_migrations.go
++++ b/internal/storage/schema/cli_migrations.go
+@@ -58,6 +58,8 @@ package schema
+ // DML instead of that pattern.
+ func cliCompatibleMigrationSQL(name, sqlText string) string {
+ 	switch name {
++	case "0075_index_root_metadata.up.sql":
++		return cliMigration0075IndexRootMetadata
+ 	case "0008_create_child_counters.up.sql":
+ 		// Fresh bundle bakes the final FK shape that runtime reaches after
+ 		// 0039 drops the original FK and ignored migration 0002 re-adds it.
+@@ -556,3 +558,7 @@ WHERE w.issue_type = 'rig';
+ DELETE FROM wisps WHERE issue_type = 'rig';
+ 
+ SET FOREIGN_KEY_CHECKS = 1;`
++
++const cliMigration0075IndexRootMetadata = `ALTER TABLE issues ADD COLUMN metadata_root_bead_id VARCHAR(255) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin GENERATED ALWAYS AS (LEFT(JSON_UNQUOTE(JSON_EXTRACT(metadata, '$."gc.root_bead_id"')), 255)) STORED;
++CREATE INDEX idx_issues_root_metadata ON issues (metadata_root_bead_id);
++REPLACE INTO metadata (` + "`key`" + `, value) VALUES ('schema.root_metadata.issues.2a4188063ab2a11e380309f2b79a76388beee068cbe868a02c5191808d05a746', '1');`
+diff --git a/internal/storage/schema/migrations/0075_index_root_metadata.down.sql b/internal/storage/schema/migrations/0075_index_root_metadata.down.sql
+new file mode 100644
+index 000000000..16bba879c
+--- /dev/null
++++ b/internal/storage/schema/migrations/0075_index_root_metadata.down.sql
+@@ -0,0 +1,2 @@
++ALTER TABLE issues DROP INDEX idx_issues_root_metadata, DROP COLUMN metadata_root_bead_id;
++DELETE FROM metadata WHERE `key` LIKE 'schema.root_metadata.issues.%';
+diff --git a/internal/storage/schema/migrations/0075_index_root_metadata.up.sql b/internal/storage/schema/migrations/0075_index_root_metadata.up.sql
+new file mode 100644
+index 000000000..08c289066
+--- /dev/null
++++ b/internal/storage/schema/migrations/0075_index_root_metadata.up.sql
+@@ -0,0 +1,12 @@
++-- Bounded candidate index for the release-line membership hot path. Always
++-- retain the JSON predicate at read time: long historical values share prefixes.
++SET @has_column = (SELECT COUNT(*) FROM INFORMATION_SCHEMA.COLUMNS
++ WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'issues' AND COLUMN_NAME = 'metadata_root_bead_id');
++SET @sql = IF(@has_column = 0, 'ALTER TABLE issues ADD COLUMN metadata_root_bead_id VARCHAR(255) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin GENERATED ALWAYS AS (LEFT(JSON_UNQUOTE(JSON_EXTRACT(metadata, ''$."gc.root_bead_id"'')), 255)) STORED', 'SELECT 1');
++PREPARE stmt FROM @sql; EXECUTE stmt; DEALLOCATE PREPARE stmt;
++SET @has_index = (SELECT COUNT(*) FROM INFORMATION_SCHEMA.STATISTICS
++ WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'issues' AND INDEX_NAME = 'idx_issues_root_metadata');
++SET @sql = IF(@has_index = 0, 'CREATE INDEX idx_issues_root_metadata ON issues (metadata_root_bead_id)', 'SELECT 1');
++PREPARE stmt FROM @sql; EXECUTE stmt; DEALLOCATE PREPARE stmt;
++
++REPLACE INTO metadata (`key`, value) VALUES ('schema.root_metadata.issues.2a4188063ab2a11e380309f2b79a76388beee068cbe868a02c5191808d05a746', '1');
+diff --git a/internal/storage/schema/migrations/ignored/0032_index_root_metadata.up.sql b/internal/storage/schema/migrations/ignored/0032_index_root_metadata.up.sql
+new file mode 100644
+index 000000000..bbd8c18ba
+--- /dev/null
++++ b/internal/storage/schema/migrations/ignored/0032_index_root_metadata.up.sql
+@@ -0,0 +1,12 @@
++-- Bounded candidate index for the release-line membership hot path. Always
++-- retain the JSON predicate at read time: long historical values share prefixes.
++SET @has_column = (SELECT COUNT(*) FROM INFORMATION_SCHEMA.COLUMNS
++ WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'wisps' AND COLUMN_NAME = 'metadata_root_bead_id');
++SET @sql = IF(@has_column = 0, 'ALTER TABLE wisps ADD COLUMN metadata_root_bead_id VARCHAR(255) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin GENERATED ALWAYS AS (LEFT(JSON_UNQUOTE(JSON_EXTRACT(metadata, ''$."gc.root_bead_id"'')), 255)) STORED', 'SELECT 1');
++PREPARE stmt FROM @sql; EXECUTE stmt; DEALLOCATE PREPARE stmt;
++SET @has_index = (SELECT COUNT(*) FROM INFORMATION_SCHEMA.STATISTICS
++ WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'wisps' AND INDEX_NAME = 'idx_wisps_root_metadata');
++SET @sql = IF(@has_index = 0, 'CREATE INDEX idx_wisps_root_metadata ON wisps (metadata_root_bead_id)', 'SELECT 1');
++PREPARE stmt FROM @sql; EXECUTE stmt; DEALLOCATE PREPARE stmt;
++
++REPLACE INTO local_metadata (`key`, value) VALUES ('schema.root_metadata.wisps.968e9c968616591902bc2e8e3459e40ca0e8fad2ba61088c5f33b9a7b781d480', '1');

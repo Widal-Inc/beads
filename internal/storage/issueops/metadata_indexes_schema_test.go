@@ -12,19 +12,12 @@ import (
 func TestRootMetadataCapabilitiesMatchFrozenMigrationIdentity(t *testing.T) {
 	for _, tc := range []struct {
 		name, hash string
-		ignored    bool
 	}{
-		{"0067_index_root_metadata.up.sql", issueops.RootMetadataIssuesMigrationHash, false},
-		{"0027_index_root_metadata.up.sql", issueops.RootMetadataWispsMigrationHash, true},
+		{"issues", issueops.RootMetadataIssuesMigrationHash},
+		{"wisps", issueops.RootMetadataWispsMigrationHash},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			var text string
-			var err error
-			if tc.ignored {
-				text, err = schema.IgnoredMigrationSQL(tc.name)
-			} else {
-				text, err = schema.MigrationSQL(tc.name)
-			}
+			text, err := schema.RootMetadataMigrationSQL(tc.name)
 			if err != nil {
 				t.Fatal(err)
 			}
