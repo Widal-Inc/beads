@@ -2,19 +2,10 @@ diff --git a/internal/storage/schema/cli_migrations.go b/internal/storage/schema
 index 3ece0cabf..725a6e636 100644
 --- a/internal/storage/schema/cli_migrations.go
 +++ b/internal/storage/schema/cli_migrations.go
-@@ -58,6 +58,8 @@ package schema
- // DML instead of that pattern.
- func cliCompatibleMigrationSQL(name, sqlText string) string {
- 	switch name {
+@@ -60,0 +61,2 @@ func cliCompatibleMigrationSQL(name, sqlText string) string {
 +	case "0075_index_root_metadata.up.sql":
 +		return cliMigration0075IndexRootMetadata
- 	case "0008_create_child_counters.up.sql":
- 		// Fresh bundle bakes the final FK shape that runtime reaches after
- 		// 0039 drops the original FK and ignored migration 0002 re-adds it.
-@@ -556,3 +558,7 @@ WHERE w.issue_type = 'rig';
- DELETE FROM wisps WHERE issue_type = 'rig';
- 
- SET FOREIGN_KEY_CHECKS = 1;`
+@@ -558,0 +561,4 @@ SET FOREIGN_KEY_CHECKS = 1;`
 +
 +const cliMigration0075IndexRootMetadata = `ALTER TABLE issues ADD COLUMN metadata_root_bead_id VARCHAR(255) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin GENERATED ALWAYS AS (LEFT(JSON_UNQUOTE(JSON_EXTRACT(metadata, '$."gc.root_bead_id"')), 255)) STORED;
 +CREATE INDEX idx_issues_root_metadata ON issues (metadata_root_bead_id);

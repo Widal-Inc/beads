@@ -1,0 +1,183 @@
+Migration compatibility repair
+Production/test source: a4381716561aeaa4f57c3a4f284765dbce0a69d4
+Release base: 2bcb07b88f4c477ffbdd7bfe8c2c5758af6e9c20
+Pinned upstream: c9d5848a9f844883f269ec59442bb95a0fdc5311
+
+git ls-remote independently confirmed upstream main still matched that SHA.
+Existing PR4/source branch and release target are retained. Removed unmerged
+0067/0027 DDL is byte-identical at its extension paths. Completion keys use
+existing versioned metadata for issues and local_metadata for wisps. Numbered
+cursors remain 66/26. The issues marker commits with its schema and follows
+its branch. Earlier resolver and conflict-output fixes are retained.
+
+PASS: CGO_ENABLED=1 go run -tags gms_pure_go ./scripts/root-metadata-upgrade
+ --port 18465 --upstream-bd "$PWD/.scratch/upstream-compat/.scratch/upstream-bin/bd"
+The actual unmodified upstream binary opened the fork-migrated disposable Dolt
+2.7.3 store, applied every main migration 67-74 and ignored migration 27-31,
+preserved all original columns/timestamps of 180 issues and 180 wisps, retained
+both forced indexes and returned exactly 20 list / 40 mixed query members.
+Old-branch fallback, partial DDL, missing-marker replay, dirty-user-data refusal
+and no-op reopen also passed. The initial fixture used duplicate IDs across
+tiers; query correctly deduplicated them. The corrected fixture has distinct
+issue/wisp IDs and verifies every returned member.
+Unmodified upstream executable SHA-256:
+63376f80a87948f10d963c10bace707b8e3f60ee96853ae192eedc035c5a05ab
+
+PASS: same probe with --upstream-index-migration and --upstream-bd pointing to
+.scratch/upstream-compat/.scratch/ported-upstream-bin/bd, canonically built with
+the separate 0075/0032 schema artifact. Cursors reach 75/32; all original rows,
+forced indexes and exact CLI membership remain correct.
+Patched upstream executable SHA-256:
+fe12146ff9abc6945e4cfc473a28828cb998a3e68a84ea0b29212b3e34ba89ee
+
+PASS: an alternate index initialized with git read-tree at pinned upstream,
+then git apply --unidiff-zero --cached --check of
+engdocs/performance/root-metadata-upstream.patch. Applying it and git write-tree
+yields 1e3e8117d63156f602980d623c2811ecfd5d2885. The following exits 0 with no
+conflicting or changed-in-both paths:
+git merge-tree c9d5848a9f844883f269ec59442bb95a0fdc5311
+ c9d5848a9f844883f269ec59442bb95a0fdc5311
+ 1e3e8117d63156f602980d623c2811ecfd5d2885
+This is the schema artifact's applicability evidence. It is not a clean merge
+claim for the whole old release fork. A separate full-source git merge-tree
+--write-tree against upstream exits 1 with release integration conflicts;
+details follow below. The artifact contains schema/CLI-bundle changes only.
+A complete upstream feature port must also carry this PR's query/resolver and
+presentation fixes. No upstream posting or deployment occurred.
+
+PASS: standalone real embedded control and four-mode resolver probes, plus
+canonical CLI default/all-fields JSON/text with differing/agreeing roots. All
+eight CLI variants execute. API rows match the unindexed control; generated
+values and both tier index updates/removals remain correct.
+PASS: CGO_ENABLED=1 go vet -tags gms_pure_go ./internal/storage/schema
+ ./internal/storage/issueops ./internal/storage/embeddeddolt
+ ./scripts/membership-bench ./scripts/root-metadata-upgrade
+PASS: CGO_ENABLED=1 PATH="$PWD/.scratch/bin:$PATH"
+ BD_LINT_NEW_FROM_MERGE_BASE=origin/baseline/her-551-v1.3.4 make ci-pr-lint
+Final formatting/native/Windows passes took 32/128/138s, zero findings.
+Intermediate scratch-copy formatting and three probe gosec findings were
+corrected; final results supersede those failed attempts.
+PASS: BASE_SHA=origin/baseline/her-551-v1.3.4 ./scripts/check-migration-hygiene.sh
+PASS: source commit hook, zero findings; no hook bypassed.
+
+UNRUN: Go tests, embedded _test cases, affected Go suites and make test.
+Attempted bazel test //internal/storage/schema:schema_test --config=ci
+ --test_filter=^TestRootMetadata --test_output=all exits 127: bazel absent.
+This historical branch also has no BUILD targets. make -n test confirms that
+make test runs scripts/test.sh, prohibited by the supplied Bazel-only agent
+rule. Standalone production probes are evidence, not a Go-suite pass.
+Refinery must execute new TestRootMetadata* marker tests, the frozen identity
+test, existing metadata scope/fallback tests, explicitly enabled
+TestEmbeddedRootMetadataIndexUpgradeAndUpdates (including branch fallback),
+TestEmbeddedRootMetadataIndexConflictResolution, affected schema packages and
+its applicable final gate. Prior baseline failures and human/fork review
+conditions remain refinery responsibilities. No full-suite or CI pass claimed.
+
+Raw commands/probes/logs are retained in metadata.work_dir/.scratch/, including
+repair-migration-* logs, detached upstream-compat/ source and binaries,
+repair-output-probe/ and repair-merge-probe/. Both upgrade probes dropped their
+unique databases through SQL; successful exits include deferred cleanup. The
+private Dolt server on 18465 was stopped after checking GC_CITY and its exact
+own fixture cwd. No live stores were changed.
+
+Current raw repair evidence follows.
+
+$ repair-migration-upgrade.log
+old branch caps=0, columns=0, markers=0
+PASS backport: cursors 66/26; 360 complete rows/timestamps unchanged; partial DDL, missing-marker replay, dirty refusal and no-op reopen
+upstream binary: bd version 1.3.4 (c9d5848a9: polecat/wbd-6r5@c9d5848a9f84)
+
+upstream migration: {
+  "backend": "dolt",
+  "clone_id_set": true,
+  "current_database": "dolt",
+  "repo_id_set": true,
+  "schema_version": 1,
+  "status": "success",
+  "version": "1.3.4",
+  "version_updated": true
+}
+
+PASS upstream bd list membership (20 rows)
+PASS upstream bd query membership (40 rows)
+PASS actual upstream open: migrations 67-74/27-31 applied; all 360 original rows preserved; root lookup/index intact
+
+$ repair-migration-upgrade-ported.log
+old branch caps=0, columns=0, markers=0
+PASS backport: cursors 66/26; 360 complete rows/timestamps unchanged; partial DDL, missing-marker replay, dirty refusal and no-op reopen
+upstream binary: bd version 1.3.4 (c9d5848a9: polecat/wbd-6r5@c9d5848a9f84)
+
+upstream migration: {
+  "backend": "dolt",
+  "clone_id_set": true,
+  "current_database": "dolt",
+  "repo_id_set": true,
+  "schema_version": 1,
+  "status": "success",
+  "version": "1.3.4",
+  "version_updated": true
+}
+
+PASS upstream bd list membership (20 rows)
+PASS upstream bd query membership (40 rows)
+PASS actual upstream open: cursors 75/32; migrations 67-74/27-31 applied; all 360 original rows preserved; root lookup/index intact
+
+$ repair-migration-lint-final.log
+==> gofmt check
+Checking Go formatting...
+All Go files are properly formatted
+<== gofmt check succeeded in 32s
+==> golangci-lint
+0 issues.
+<== golangci-lint succeeded in 128s
+==> golangci-lint (windows)
+0 issues.
+<== golangci-lint (windows) succeeded in 138s
+
+$ repair-migration-conflicts.log
+fixture /data/widal-city/.gc/worktrees/beads/polecats/gastown.furiosa/worktrees/wbd-6r5/.scratch/repair-merge-probe/fixture-auto-798607915
+Notice: auto-merged issue rm-1; updated_at settled last-write-wins (the older side's edit was superseded)
+PASS auto real conflict cleared, expected title/metadata, issue+wisp indexes updated and removed
+fixture /data/widal-city/.gc/worktrees/beads/polecats/gastown.furiosa/worktrees/wbd-6r5/.scratch/repair-merge-probe/fixture-theirs-3804341303
+PASS theirs real conflict cleared, expected title/metadata, issue+wisp indexes updated and removed
+fixture /data/widal-city/.gc/worktrees/beads/polecats/gastown.furiosa/worktrees/wbd-6r5/.scratch/repair-merge-probe/fixture-theirs_unchanged_root-195307007
+PASS theirs_unchanged_root real conflict cleared, expected title/metadata, issue+wisp indexes updated and removed
+fixture /data/widal-city/.gc/worktrees/beads/polecats/gastown.furiosa/worktrees/wbd-6r5/.scratch/repair-merge-probe/fixture-ours-989892014
+PASS ours real conflict cleared, expected title/metadata, issue+wisp indexes updated and removed
+PASS all conflict modes and both tier indexes
+
+$ repair-migration-control.log
+indexed=false differing_fields: title metadata updated_at
+indexed=true differing_fields: title metadata updated_at
+PASS: exact migration 0067 leaves conflict API identical to unindexed control
+
+$ repair-migration-output.log
+PASS real CLI agreeing_roots=false all_fields=false json=false
+PASS real CLI agreeing_roots=false all_fields=false json=true
+PASS real CLI agreeing_roots=false all_fields=true json=false
+PASS real CLI agreeing_roots=false all_fields=true json=true
+closed fixture retained: /data/widal-city/.gc/worktrees/beads/polecats/gastown.furiosa/worktrees/wbd-6r5/.scratch/repair-output-probe/cli-2091162105
+PASS real CLI agreeing_roots=true all_fields=false json=false
+PASS real CLI agreeing_roots=true all_fields=false json=true
+PASS real CLI agreeing_roots=true all_fields=true json=false
+PASS real CLI agreeing_roots=true all_fields=true json=true
+closed fixture retained: /data/widal-city/.gc/worktrees/beads/polecats/gastown.furiosa/worktrees/wbd-6r5/.scratch/repair-output-probe/cli-4046494408
+PASS all eight real CLI output variants and API inspection
+
+Whole-fork merge-tree comparison (not a clean-merge claim):
+Pinned upstream + release baseline: exit 1, 185 conflicted paths.
+Pinned upstream + source a4381716561aeaa4f57c3a4f284765dbce0a69d4: exit 1, 186 conflicted paths.
+Additional conflicted paths relative to baseline:
+internal/storage/embeddeddolt/migrate_dep_rekey_dedup_test.go
+Neither comparison reports a numbered root-migration collision. Full logs:
+.scratch/repair-migration-baseline-merge-tree.log
+.scratch/repair-migration-full-merge-tree.log
+Artifact-only clean merge-tree output is in .scratch/repair-migration-port-tree.log.
+
+PASS exact-source canonical build at a4381716561aeaa4f57c3a4f284765dbce0a69d4:
+CGO_ENABLED=1 make install SKIP_UPDATE_CHECK=1 INSTALL_DIR="$PWD/.scratch/migration-bin"
+Building bd...
+go build -tags "gms_pure_go" -ldflags="-X main.Build=a43817165" -o ./bd ./cmd/bd
+Installed bd to /data/widal-city/.gc/worktrees/beads/polecats/gastown.furiosa/worktrees/wbd-6r5/.scratch/migration-bin/bd
+Created 'beads' alias -> bd
+Configured git hooks (.githooks/)

@@ -359,10 +359,11 @@ repair or a deployment of the backport.
 `root-metadata-upstream.patch` is a separate schema-port artifact for upstream
 `c9d5848a9f844883f269ec59442bb95a0fdc5311`. It adds main 0075 and ignored 0032,
 records the same completion identities, and supplies the fresh-CLI direct-DDL
-override. It applies cleanly to that source (`git apply --cached --check` with an
+override. It applies cleanly to that source (`git apply --unidiff-zero --cached --check` with an
 alternate index initialized from that exact commit). These numbers are relative
 to this pinned source and must be rechecked before an upstream submission. The
-artifact is stored as a patch and does not consume those ordinals on the release
+artifact uses zero context so a checked-in diff does not introduce trailing
+whitespace; apply it with `git apply --unidiff-zero`. The artifact is stored as a patch and does not consume those ordinals on the release
 line. It is a schema-port artifact, not a posted upstream PR or a replacement
 for contributor PR #4289.
 
@@ -393,4 +394,4 @@ The original 100k/10x-history query/write measurements above predate this repair
 They remain evidence for the identical DDL and unchanged query/resolver paths;
 they are not new measurements of this completion-marker implementation. Current
 repair command results and source identities are recorded in
-`root-metadata-index-validation.txt`.
+`root-metadata-migration-compatibility.txt`.
