@@ -150,6 +150,8 @@ func main() {
 		seedRelations(db, "issues", *rows)
 		seedRelations(db, "wisps", *rows/10)
 	}
+	seedHistoricalMetadata(db)
+	checkHistoricalMetadata(db, false)
 	for _, table := range []string{"issues", "wisps"} {
 		exec(db, "UPDATE "+table+" SET updated_at='2024-01-01 00:00:00' WHERE id=?", "bench-"+table+"-00000000")
 	}
@@ -162,6 +164,7 @@ func main() {
 	_, e = schema.MigrateUp(ctx, db)
 	must(e)
 	fmt.Printf("migration_ms=%.3f capabilities=%+v\n", float64(time.Since(start).Microseconds())/1000, issueops.LoadMetadataIndexes(ctx, db))
+	checkHistoricalMetadata(db, true)
 	for _, table := range []string{"issues", "wisps"} {
 		var preserved bool
 		must(db.QueryRow("SELECT updated_at='2024-01-01 00:00:00' FROM "+table+" WHERE id=?", "bench-"+table+"-00000000").Scan(&preserved))
@@ -256,7 +259,39 @@ func main() {
 	exec(db, "DELETE FROM ignored_schema_migrations WHERE version=27")
 	semantics(db, false)
 	fmt.Println("rollback capabilities:", issueops.LoadMetadataIndexes(ctx, db))
+	checkHistoricalMetadata(db, false)
 	fmt.Println("PASS: old schema, upgrade, replay, parity, writes, rollback")
+}
+
+func seedHistoricalMetadata(db *sql.DB) {
+	for _, table := range []string{"issues", "wisps"} {
+		for _, suffix := range []string{"a", "b"} {
+			metadata, e := json.Marshal(map[string]string{"gc.root_bead_id": strings.Repeat("界", 1024) + suffix})
+			must(e)
+			exec(db, "INSERT INTO "+table+" (id,title,status,metadata,description,design,acceptance_criteria,notes,updated_at) VALUES (?, 'Example', 'closed', ?, '', '', '', '', '2024-01-01 00:00:00')", "historical-"+suffix, string(metadata))
+		}
+	}
+}
+
+func checkHistoricalMetadata(db *sql.DB, indexed bool) {
+	for _, table := range []sqlbuild.FilterTables{sqlbuild.IssuesFilterTables, sqlbuild.WispsFilterTables} {
+		table.RootMetadataIndex = indexed
+		for _, suffix := range []string{"a", "b"} {
+			filter := types.IssueFilter{MetadataFields: map[string]string{"gc.root_bead_id": strings.Repeat("界", 1024) + suffix}}
+			clauses, args, e := sqlbuild.BuildIssueFilterClauses("", filter, table)
+			must(e)
+			got := ids(db, "SELECT id FROM "+table.Main+" WHERE id >= 'historical-' AND id < 'historical.' AND "+strings.Join(clauses, " AND "), args...)
+			if !reflect.DeepEqual(got, []string{"historical-" + suffix}) {
+				panic("historical oversized metadata changed")
+			}
+			var preserved bool
+			must(db.QueryRow("SELECT updated_at='2024-01-01 00:00:00' FROM "+table.Main+" WHERE id=?", "historical-"+suffix).Scan(&preserved))
+			if !preserved {
+				panic("historical row timestamp changed")
+			}
+		}
+	}
+	fmt.Printf("historical oversized metadata indexed=%v PASS\n", indexed)
 }
 func seed(db *sql.DB, table string, n, offset int) {
 	start := time.Now()
