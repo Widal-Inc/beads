@@ -1,6 +1,7 @@
 package main
 
 import (
+	"crypto/sha256"
 	"fmt"
 	"os"
 	"os/exec"
@@ -229,6 +230,7 @@ func testMainInner(m *testing.M) int {
 		"issues.jsonl",
 		"beads.jsonl",
 		"metadata.json",
+		"config.yaml",
 		// interactions.jsonl excluded: legitimately created by init during tests
 		"deletions.jsonl",
 		"molecules.jsonl",
@@ -252,6 +254,8 @@ type fileSnap struct {
 	exists  bool
 	size    int64
 	modUnix int64
+	digest  [sha256.Size]byte
+	readErr string
 }
 
 func snapshotFiles(dir string, names []string) map[string]fileSnap {
@@ -263,7 +267,14 @@ func snapshotFiles(dir string, names []string) map[string]fileSnap {
 			out[name] = fileSnap{exists: false}
 			continue
 		}
-		out[name] = fileSnap{exists: true, size: info.Size(), modUnix: info.ModTime().UnixNano()}
+		snap := fileSnap{exists: true, size: info.Size(), modUnix: info.ModTime().UnixNano()}
+		data, err := os.ReadFile(p)
+		if err != nil {
+			snap.readErr = err.Error()
+		} else {
+			snap.digest = sha256.Sum256(data)
+		}
+		out[name] = snap
 	}
 	return out
 }
@@ -279,11 +290,12 @@ func diffSnapshots(before, after map[string]fileSnap) string {
 		if !b.exists {
 			continue
 		}
-		// Only report size changes (actual content modification).
-		// Ignore mtime-only changes - SQLite shm/wal files can have mtime updated
-		// from read-only operations (config loading, etc.) which is not pollution.
+		// Ignore mtime-only changes, but catch same-size overwrites of config
+		// and metadata. The recursive Dolt snapshots only record sizes.
 		if b.size != a.size {
 			out += fmt.Sprintf("- %s: size %d → %d\n", name, b.size, a.size)
+		} else if b.digest != a.digest || b.readErr != a.readErr {
+			out += fmt.Sprintf("- %s: content changed\n", name)
 		}
 	}
 	return out

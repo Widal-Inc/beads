@@ -437,12 +437,14 @@ func (s *testSuite) resolveBeadsDirPathHonorsEnv() {
 }
 
 func (s *testSuite) resolveBeadsDirPathLocalFallback() {
-	workDir, _, repo := s.newRepo()
+	workDir, beadsDir, _ := s.newRepo()
+	s.Require().NoError(os.MkdirAll(beadsDir, 0o750))
+	s.T().Setenv("BEADS_DIR", "")
+	repo := NewBeadsDirFSRepository(workDir, testTemplates())
 
 	res := repo.ResolveBeadsDirPath(s.Ctx())
 	s.False(res.HasExplicit)
-	// When BEADS_DIR is unset and we're outside a git worktree, the fallback is
-	// workDir/.beads (FollowRedirect leaves the path unchanged when no redirect).
+	// The fixture's existing local directory wins even inside a linked worktree.
 	s.Equal(filepath.Join(utils.CanonicalizePath(workDir), ".beads"), res.BeadsDir)
 }
 

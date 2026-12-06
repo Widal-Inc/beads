@@ -414,11 +414,16 @@ func findLocalBeadsDir() string {
 		return canonicalizeBeadsDirPath(beadsDir)
 	}
 
+	cwd, err := os.Getwd()
+	if err != nil {
+		return ""
+	}
+
 	// For worktrees, check worktree-local redirect first (per-worktree override).
 	// Returns the raw worktree .beads dir (not the resolved target) since
 	// findLocalBeadsDir doesn't follow redirects — callers use FollowRedirect.
 	if git.IsWorktree() {
-		if root := git.GetRepoRoot(); root != "" {
+		if root := git.GetRepoRoot(); discoveryCanReachRepoRoot(cwd, root) {
 			wt := filepath.Join(root, ".beads")
 			// Check for redirect file first
 			if _, err := os.Stat(filepath.Join(wt, "redirect")); err == nil {
@@ -440,12 +445,8 @@ func findLocalBeadsDir() string {
 	}
 
 	// Walk up directory tree
-	cwd, err := os.Getwd()
-	if err != nil {
-		return ""
-	}
 
-	for dir := cwd; dir != "/" && dir != "."; {
+	for dir := cwd; dir != "/" && dir != "." && discoveryCanVisit(cwd, dir); {
 		beadsDir := filepath.Join(dir, ".beads")
 		if info, err := os.Stat(beadsDir); err == nil && info.IsDir() {
 			return beadsDir
@@ -601,6 +602,9 @@ func FindBeadsDirFrom(startDir string) string {
 	if out, err := gitOutput(startDir, "rev-parse", "--show-toplevel"); err == nil {
 		repoRoot = utils.CanonicalizePath(out)
 	}
+	if !discoveryCanReachRepoRoot(startDir, repoRoot) {
+		repoRoot = ""
+	}
 
 	jjSecondaryRoot := ""
 	jjPrimaryBeadsDir := ""
@@ -630,7 +634,7 @@ func FindBeadsDirFrom(startDir string) string {
 		}
 	}
 
-	for dir := startDir; dir != "/" && dir != "."; {
+	for dir := startDir; dir != "/" && dir != "." && discoveryCanVisit(startDir, dir); {
 		beadsDir := filepath.Join(dir, ".beads")
 		if info, err := os.Stat(beadsDir); err == nil && info.IsDir() {
 			resolved := FollowRedirect(beadsDir)
@@ -799,10 +803,13 @@ func FindBeadsDir() string {
 	}
 
 	gitRoot := findGitRoot()
+	if !discoveryCanReachRepoRoot(cwd, gitRoot) {
+		gitRoot = ""
+	}
 
 	// Determine the walk-up boundary: worktree root for worktrees, git root otherwise.
 	// We stop BEFORE the boundary so worktree fallback logic can handle the root's .beads/.
-	isWt := git.IsWorktree()
+	isWt := gitRoot != "" && git.IsWorktree()
 	// A jj secondary workspace is inside the primary's git tree but is not a git
 	// worktree. git.GetRepoRoot() returns the PRIMARY workspace root in that case,
 	// so without correction the walk would cross the secondary workspace boundary and
@@ -836,7 +843,7 @@ func FindBeadsDir() string {
 	if walkBoundary != "" {
 		walkBoundaryCanonical = utils.CanonicalizePath(walkBoundary)
 	}
-	for dir := cwdCanonical; dir != "/" && dir != "."; {
+	for dir := cwdCanonical; dir != "/" && dir != "." && discoveryCanVisit(cwd, dir); {
 		// Stop at the walk boundary (exclusive — don't check this directory).
 		// For worktrees: stops before worktree root so step 3 handles it.
 		// For non-worktrees: stops before git root (which is checked below in the
@@ -985,7 +992,7 @@ func FindBeadsDir() string {
 			extendedRootCanonical = utils.CanonicalizePath(extendedRoot)
 		}
 
-		for dir := walkBoundaryCanonical; dir != "/" && dir != "."; {
+		for dir := walkBoundaryCanonical; dir != "/" && dir != "." && discoveryCanVisit(cwd, dir); {
 			beadsDir := filepath.Join(dir, ".beads")
 			if info, err := os.Stat(beadsDir); err == nil && info.IsDir() {
 				beadsDir = FollowRedirect(beadsDir)
@@ -1033,6 +1040,10 @@ func GetWorktreeFallbackBeadsDir() string {
 	if !git.IsWorktree() {
 		return ""
 	}
+	cwd, err := os.Getwd()
+	if err != nil || !discoveryCanReachRepoRoot(cwd, git.GetRepoRoot()) {
+		return ""
+	}
 
 	commonDir, err := git.GetGitCommonDir()
 	if err != nil || commonDir == "" {
@@ -1069,14 +1080,14 @@ func ResolveBeadsDirForRepo(repoPath string) string {
 }
 
 func worktreeFallbackBeadsDirForRepo(repoPath string) string {
-	cmd := exec.Command("git", "-C", repoPath, "rev-parse", "--git-dir", "--git-common-dir")
+	cmd := exec.Command("git", "-C", repoPath, "rev-parse", "--git-dir", "--git-common-dir", "--show-toplevel")
 	output, err := cmd.Output()
 	if err != nil {
 		return ""
 	}
 
 	lines := strings.Split(strings.TrimSpace(string(output)), "\n")
-	if len(lines) < 2 {
+	if len(lines) < 3 || !discoveryCanReachRepoRoot(repoPath, strings.TrimSpace(lines[2])) {
 		return ""
 	}
 
@@ -1091,6 +1102,54 @@ func worktreeFallbackBeadsDirForRepo(repoPath string) string {
 	}
 
 	return filepath.Join(commonDir, ".beads")
+}
+
+// A Git common-dir probe must not jump over a discovery boundary that the
+// ordinary ancestor walk obeys. In particular, a temporary fixture nested
+// below TMPDIR inside a linked worktree must not adopt its main checkout.
+// A repository created inside the boundary still has its normal shared store.
+func discoveryCanReachRepoRoot(start, repoRoot string) bool {
+	if repoRoot == "" {
+		return false
+	}
+	repoRoot = utils.CanonicalizePath(repoRoot)
+	for dir := utils.CanonicalizePath(start); discoveryCanVisit(start, dir); dir = filepath.Dir(dir) {
+		if dir == repoRoot {
+			return true
+		}
+		if filepath.Dir(dir) == dir {
+			break
+		}
+	}
+	return false
+}
+
+// discoveryCanVisit stops implicit discovery before a containing temporary or
+// explicit ceiling directory. Starting at that directory still permits its
+// own workspace, but never its parent. Explicit BEADS_DIR and redirects remain
+// authoritative.
+func discoveryCanVisit(start, dir string) bool {
+	start = utils.CanonicalizePath(start)
+	dir = utils.CanonicalizePath(dir)
+	bounds := append(filepath.SplitList(os.Getenv("BEADS_CEILING_DIRECTORIES")), os.TempDir())
+	for _, bound := range bounds {
+		if bound == "" {
+			continue
+		}
+		bound = utils.CanonicalizePath(bound)
+		rel, err := filepath.Rel(bound, start)
+		if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+			continue
+		}
+		if start == bound {
+			return dir == start
+		}
+		rel, err = filepath.Rel(bound, dir)
+		if err != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+			return false
+		}
+	}
+	return true
 }
 
 func gitPathForRepo(repoPath, path string) string {
@@ -1150,7 +1209,12 @@ func findDatabaseInTree() string {
 	// canonicalization strategy in FindBeadsDir.
 	dir = utils.CanonicalizePath(dir)
 
-	isWt := git.IsWorktree()
+	gitRoot := findGitRoot()
+	if !discoveryCanReachRepoRoot(dir, gitRoot) {
+		gitRoot = ""
+	}
+
+	isWt := gitRoot != "" && git.IsWorktree()
 	var jjSecondaryRoot string
 	var isJJSecondary bool
 	if !isWt {
@@ -1250,7 +1314,6 @@ func findDatabaseInTree() string {
 	}
 
 	// Find git root to limit the search
-	gitRoot := findGitRoot()
 	if (isWt || isJJSecondary) && mainRepoRoot != "" {
 		gitRoot = mainRepoRoot
 	}
@@ -1262,7 +1325,8 @@ func findDatabaseInTree() string {
 	}
 
 	// Walk up directory tree (regular repository or worktree fallback)
-	for {
+	origin := dir
+	for discoveryCanVisit(origin, dir) {
 		beadsDir := filepath.Join(dir, ".beads")
 		if info, err := os.Stat(beadsDir); err == nil && info.IsDir() {
 			// Follow redirect if present
