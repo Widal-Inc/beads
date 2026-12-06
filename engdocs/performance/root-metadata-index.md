@@ -45,6 +45,10 @@ the generated value and its index. Both automatic field merging and row-level
 includes it in conflict tables but rejects writes to it. Contested metadata
 still requires operator resolution. Wisps remain local, ignored tables;
 branch switching and issue conflict resolution do not merge their rows.
+Conflict inspection omits the derived column from `ConflictRow.Fields` on
+issues and wisps, including default and all-fields JSON/text output. The
+underlying metadata, field order, row keys and side-existence flags remain
+unchanged. A similarly named column on an unrelated table remains visible.
 
 ## Rollback
 
@@ -295,3 +299,37 @@ branch's Go test wrapper, so `make test` remains unrun here. The refinery
 must execute `TestEmbeddedRootMetadataIndexConflictResolution` with
 `BEADS_TEST_EMBEDDED_DOLT=1`, the new versioncontrolops guards and its
 applicable final gates. No test-suite pass, deployment or release is claimed.
+
+## Conflict inspection compatibility repair
+
+The conflict-row builder now excludes the generated root-index column for
+issues and wisps, including accepted table-name casing variants. Actual
+metadata stays visible and the writeback exclusions above remain intact.
+The presentation tests compare indexed and unindexed rows, default/all-fields
+JSON and text, and retain agreeing, differing, absent and deleted-side cases.
+The existing real persistence test also checks inspection before resolution.
+
+The independent reviewer's real embedded control reproduction was adapted to
+require complete `GetConflictRows` equality before and after the exact shipped
+migration. Both returned differing fields `title metadata updated_at`, and
+the complete API rows matched. A fresh full-schema probe also passed all four
+existing conflict-resolution modes and both tiers' index maintenance. The
+canonical CLI was exercised as a separate process on real conflicts with
+agreeing and differing roots. All eight combinations of default/all-fields
+and text/JSON passed: conflict identity remained present, metadata remained
+visible when requested or differing, and the derived field was absent.
+The
+final pinned lint wrapper passed formatting, native and Windows checks with
+zero findings (5, 55 and 5 seconds). The canonical embedded-capable install,
+affected-package vet, migration hygiene and diff checks passed.
+
+These are standalone production probes and static checks. The added Go tests
+and `make test` remain unrun under the supplied Bazel-only agent rule: the
+attempted Bazel command exited 127, and this historical release branch has no
+Bazel executable or BUILD targets. The refinery must run
+`TestBuildConflictRowRootMetadataIndexPreservesPresentation`,
+`TestConflictOutputRootMetadataIndexCompatibility`, the explicitly enabled
+embedded conflict test, and its applicable final gates. Prior full-suite
+limitations remain separate; no all-green suite result is claimed.
+Commands, results and retained probe paths are in the
+[validation log](root-metadata-index-validation.txt).

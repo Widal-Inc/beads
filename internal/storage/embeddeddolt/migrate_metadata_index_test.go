@@ -139,6 +139,22 @@ func TestEmbeddedRootMetadataIndexConflictResolution(t *testing.T) {
 			if err := conn.QueryRowContext(ctx, "SELECT COUNT(*) FROM dolt_conflicts_issues").Scan(&conflicts); err != nil || conflicts != 1 {
 				t.Fatalf("expected a real issue conflict, count=%d err=%v", conflicts, err)
 			}
+			rows, err := versioncontrolops.GetConflictRows(ctx, conn, "issues")
+			if err != nil || len(rows) != 1 {
+				t.Fatalf("inspect real conflict: rows=%v err=%v", rows, err)
+			}
+			metadataVisible := false
+			for _, field := range rows[0].Fields {
+				if field.Name == "metadata_root_bead_id" {
+					t.Fatal("generated storage column leaked into conflict API")
+				}
+				if field.Name == "metadata" {
+					metadataVisible = true
+				}
+			}
+			if !metadataVisible || rows[0].Key != "rm-1" || !rows[0].BaseExists || !rows[0].OurExists || !rows[0].TheirExists {
+				t.Fatalf("inspection lost metadata/key/existence: %+v", rows[0])
+			}
 			wantRoot, wantTitle := peerRoot, title
 			if mode == "auto" {
 				resolved, err := versioncontrolops.TryAutoResolveMergeConflicts(ctx, conn)

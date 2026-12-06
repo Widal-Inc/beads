@@ -2,6 +2,7 @@ package versioncontrolops
 
 import (
 	"context"
+	"reflect"
 	"regexp"
 	"strings"
 	"testing"
@@ -126,6 +127,55 @@ func TestBuildConflictRowDeleteModify(t *testing.T) {
 	}
 	if !status.Differs() {
 		t.Error("a present-vs-absent value must count as differing")
+	}
+}
+
+// Adding the index must preserve the entire pre-migration conflict row,
+// including metadata, field order, existence flags and its resolution key.
+func TestBuildConflictRowRootMetadataIndexPreservesPresentation(t *testing.T) {
+	cols := []string{
+		"base_id", "our_id", "their_id",
+		"base_metadata", "our_metadata", "their_metadata",
+		"our_diff_type", "their_diff_type",
+	}
+	for _, table := range []string{"issues", "wisps", "ISSUES", "Wisps"} {
+		for _, tc := range []struct {
+			name  string
+			roots []any
+		}{
+			{"differing", []any{"base", "ours", "theirs"}},
+			{"agreeing", []any{"base", "base", "base"}},
+			{"absent", []any{nil, nil, nil}},
+			{"deleted", []any{"base", "ours", nil}},
+		} {
+			t.Run(table+"/"+tc.name, func(t *testing.T) {
+				vals := []any{"bd-1", "bd-1", "bd-1"}
+				for _, root := range tc.roots {
+					metadata := `{}`
+					if root != nil {
+						metadata = `{"gc.root_bead_id":"` + root.(string) + `"}`
+					}
+					vals = append(vals, metadata)
+				}
+				vals = append(vals, "modified", "modified")
+				if tc.name == "deleted" {
+					vals[2], vals[5], vals[7] = nil, nil, "removed"
+				}
+				want := buildConflictRow(table, cols, vals)
+				indexedCols := append(append([]string{}, cols...),
+					"base_metadata_root_bead_id", "our_metadata_root_bead_id", "their_metadata_root_bead_id")
+				indexedVals := append(append([]any{}, vals...), tc.roots...)
+				got := buildConflictRow(table, indexedCols, indexedVals)
+				if !reflect.DeepEqual(got, want) {
+					t.Fatalf("index changed conflict presentation: got %+v, want %+v", got, want)
+				}
+			})
+		}
+	}
+	// A similarly named field in an unrelated table is still ordinary data.
+	row := buildConflictRow("config", []string{"our_metadata_root_bead_id"}, []any{"value"})
+	if len(row.Fields) != 1 || row.Key != "value" || !row.OurExists {
+		t.Fatalf("unrelated table field was hidden: %+v", row)
 	}
 }
 

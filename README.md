@@ -70,6 +70,8 @@ On this release line, equality filters for `gc.root_bead_id` use a metadata
 index after schema upgrade, for example
 `bd list --all --metadata-field gc.root_bead_id=bd-example`. Results and ordering
 stay the same; stores with older schemas continue to use JSON filtering.
+Conflict inspection continues to show editable metadata; the derived index
+column is hidden even with `bd conflicts show --all-fields`.
 See [compatibility and benchmark evidence](engdocs/performance/root-metadata-index.md).
 
 ## 📖 Essential Commands

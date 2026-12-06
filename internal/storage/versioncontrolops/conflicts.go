@@ -32,7 +32,8 @@ const (
 
 // rootMetadataGeneratedColumn is derived from metadata by migration 0067.
 // Dolt exposes it on every side of a conflict, but rejects explicit writes to
-// it. Merge metadata itself and let Dolt recompute the column and its index.
+// it. Present and merge metadata itself; keep this storage detail out of the
+// conflict API and let Dolt recompute the column and its index.
 const rootMetadataGeneratedColumn = "metadata_root_bead_id"
 
 // conflictSides are dolt's conflict-column prefixes. No prefix is a prefix of
@@ -159,6 +160,12 @@ func buildConflictRow(table string, cols []string, vals []any) storage.ConflictR
 	for i, col := range cols {
 		side, field, ok := splitConflictColumn(col)
 		if !ok {
+			continue
+		}
+		// The root index adds no editable issue field. Hide its derived
+		// column before constructing the shared API/CLI presentation, even
+		// when callers ask for all fields. Other tables remain generic.
+		if (strings.EqualFold(table, "issues") || strings.EqualFold(table, "wisps")) && field == rootMetadataGeneratedColumn {
 			continue
 		}
 		v := formatConflictValue(vals[i])

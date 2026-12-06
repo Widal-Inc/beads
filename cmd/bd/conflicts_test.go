@@ -1,9 +1,14 @@
 package main
 
 import (
+	"database/sql/driver"
+	"encoding/json"
+	"strings"
 	"testing"
 
+	"github.com/DATA-DOG/go-sqlmock"
 	"github.com/steveyegge/beads/internal/storage"
+	"github.com/steveyegge/beads/internal/storage/versioncontrolops"
 )
 
 func strp(s string) *string { return &s }
@@ -92,6 +97,86 @@ func TestFilterShownFieldsHonorsAllFields(t *testing.T) {
 	// same rows again after filtering for JSON.
 	if len(rows[0].Fields) != 2 {
 		t.Error("filterShownFields mutated its input")
+	}
+}
+
+// Exercise the storage-to-renderer boundary with Dolt-shaped columns. Default
+// and --all-fields JSON/text must match the schema without the derived index.
+func TestConflictOutputRootMetadataIndexCompatibility(t *testing.T) {
+	for _, rootsAgree := range []bool{false, true} {
+		name := "differing_roots"
+		if rootsAgree {
+			name = "agreeing_roots"
+		}
+		t.Run(name, func(t *testing.T) {
+			read := func(indexed bool) []storage.ConflictRow {
+				t.Helper()
+				db, mock, err := sqlmock.New()
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer db.Close()
+				ours, theirs := "ours", "theirs"
+				if rootsAgree {
+					ours, theirs = "base", "base"
+				}
+				cols := []string{"base_id", "our_id", "their_id",
+					"base_title", "our_title", "their_title",
+					"base_metadata", "our_metadata", "their_metadata",
+					"our_diff_type", "their_diff_type"}
+				if indexed {
+					cols = append(cols, "base_metadata_root_bead_id", "our_metadata_root_bead_id", "their_metadata_root_bead_id")
+				}
+				result := sqlmock.NewRows(cols)
+				values := []driver.Value{"bd-1", "bd-1", "bd-1", "base", "ours", "theirs",
+					`{"gc.root_bead_id":"base"}`, `{"gc.root_bead_id":"` + ours + `"}`, `{"gc.root_bead_id":"` + theirs + `"}`,
+					"modified", "modified"}
+				if indexed {
+					values = append(values, "base", ours, theirs)
+				}
+				result.AddRow(values...)
+				mock.ExpectQuery("SELECT \\* FROM `dolt_conflicts_issues`").WillReturnRows(result)
+				rows, err := versioncontrolops.GetConflictRows(t.Context(), db, "issues")
+				if err != nil || len(rows) != 1 {
+					t.Fatalf("read conflict: rows=%v err=%v", rows, err)
+				}
+				if err := mock.ExpectationsWereMet(); err != nil {
+					t.Fatal(err)
+				}
+				return rows
+			}
+			before, after := read(false), read(true)
+			for _, allFields := range []bool{false, true} {
+				render := func(rows []storage.ConflictRow) (string, string) {
+					t.Helper()
+					payload, err := json.Marshal(filterShownFields(rows, allFields))
+					if err != nil {
+						t.Fatal(err)
+					}
+					text, err := captureStdoutWithError(t, func() error {
+						printConflictRow(rows[0], allFields)
+						return nil
+					})
+					if err != nil {
+						t.Fatal(err)
+					}
+					return string(payload), text
+				}
+				wantJSON, wantText := render(before)
+				gotJSON, gotText := render(after)
+				if gotJSON != wantJSON || gotText != wantText {
+					t.Errorf("allFields=%v: output changed after indexing\nJSON: %s\ntext: %s", allFields, gotJSON, gotText)
+				}
+				if strings.Contains(gotJSON+gotText, "metadata_root_bead_id") {
+					t.Errorf("allFields=%v: generated storage field is visible", allFields)
+				}
+				if allFields || !rootsAgree {
+					if !strings.Contains(gotJSON, `"name":"metadata"`) || !strings.Contains(gotText, "  metadata\n") {
+						t.Errorf("allFields=%v: editable metadata is missing", allFields)
+					}
+				}
+			}
+		})
 	}
 }
 
