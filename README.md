@@ -270,7 +270,9 @@ This is useful for:
 - **Non-git VCS** (Sapling, Jujutsu, Piper) — no `.git/` directory needed
 - **Monorepos** — point `BEADS_DIR` at a specific subdirectory
 - **CI/CD** — isolated task tracking without repo-level side effects
-- **Evaluation/testing** — ephemeral databases in `/tmp`
+- **Evaluation/testing** — ephemeral databases in `/tmp`; set `BEADS_DIR` before
+  constructing test fixtures so their writes stay in the fixture. Automatic
+  worktree discovery respects temporary-directory and discovery ceilings.
 
 ## 📝 Documentation
 
