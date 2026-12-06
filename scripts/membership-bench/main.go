@@ -20,8 +20,10 @@ import (
 
 	"github.com/go-sql-driver/mysql"
 	"github.com/steveyegge/beads/internal/query"
+	"github.com/steveyegge/beads/internal/storage/depid"
 	domaindb "github.com/steveyegge/beads/internal/storage/domain/db"
 	"github.com/steveyegge/beads/internal/storage/issueops"
+	"github.com/steveyegge/beads/internal/storage/rowid"
 	"github.com/steveyegge/beads/internal/storage/schema"
 	"github.com/steveyegge/beads/internal/storage/sqlbuild"
 	"github.com/steveyegge/beads/internal/types"
@@ -31,7 +33,9 @@ var ctx = context.Background()
 var serverPID int
 var bulkLoad bool
 var bdPath string
+var cliReadTimeout time.Duration
 var cliBaseline = map[string][]string{}
+var cliBaselineJSON = map[string]string{}
 
 func cpuTicks() uint64 {
 	if serverPID == 0 {
@@ -67,9 +71,11 @@ func main() {
 	rows := flag.Int("rows", 100000, "durable rows, 92% closed")
 	reps := flag.Int("reps", 7, "timed read repetitions")
 	history := flag.Bool("history10x", false, "multiply only the closed-history rows by ten")
+	relations := flag.Bool("relations", false, "seed 1.5 dependencies, one label and 0.1 comments per base row (requires --bulk-load)")
 	flag.IntVar(&serverPID, "server-pid", 0, "own disposable Dolt PID, for Linux CPU ticks")
 	flag.BoolVar(&bulkLoad, "bulk-load", false, "seed via LOAD DATA LOCAL INFILE on a disposable server with local_infile enabled")
 	flag.StringVar(&bdPath, "bd", "", "absolute path to a built bd for CLI parity and latency")
+	flag.DurationVar(&cliReadTimeout, "cli-read-timeout", 10*time.Minute, "test-only CLI read deadline so the unindexed baseline can finish")
 	flag.Parse()
 	if serverPID != 0 {
 		b, e := os.ReadFile(fmt.Sprintf("/proc/%d/environ", serverPID))
@@ -86,6 +92,9 @@ func main() {
 	}
 	if *port <= 0 || *port == 3307 || *rows < 1000 || *reps < 1 {
 		panic("use a disposable server and at least 1000 rows")
+	}
+	if *relations && !bulkLoad {
+		panic("--relations requires --bulk-load")
 	}
 	db, e := sql.Open("mysql", fmt.Sprintf("root@tcp(127.0.0.1:%d)/?multiStatements=true&parseTime=true", *port))
 	must(e)
@@ -121,11 +130,25 @@ func main() {
 	exec(db, "CREATE TABLE IF NOT EXISTS ignored_schema_migrations (version INT PRIMARY KEY, content_hash VARCHAR(64))")
 	exec(db, "INSERT IGNORE INTO ignored_schema_migrations (version) VALUES (26)")
 	fmt.Println("old-schema capabilities:", issueops.LoadMetadataIndexes(ctx, db))
+	// A different release may have consumed these version numbers without
+	// adding our columns. Its migration identities must leave both tiers generic.
+	exec(db, "INSERT INTO schema_migrations (version,content_hash) VALUES (67,'other-lineage')")
+	exec(db, "INSERT INTO ignored_schema_migrations (version,content_hash) VALUES (27,'other-lineage')")
+	if issueops.LoadMetadataIndexes(ctx, db) != 0 {
+		panic("unrelated migration lineage enabled indexes")
+	}
+	exec(db, "DELETE FROM schema_migrations WHERE version=67")
+	exec(db, "DELETE FROM ignored_schema_migrations WHERE version=27")
+	fmt.Println("unrelated migration lineage fallback PASS")
 	seed(db, "issues", *rows, 0)
 	seed(db, "wisps", *rows/10, 0)
 	if *history {
 		seed(db, "issues", *rows/100*92*9, *rows)
 		seed(db, "wisps", *rows/1000*92*9, *rows/10)
+	}
+	if *relations {
+		seedRelations(db, "issues", *rows)
+		seedRelations(db, "wisps", *rows/10)
 	}
 	for _, table := range []string{"issues", "wisps"} {
 		exec(db, "UPDATE "+table+" SET updated_at='2024-01-01 00:00:00' WHERE id=?", "bench-"+table+"-00000000")
@@ -400,20 +423,22 @@ func cliBench(database string, port, reps int, indexed bool) {
 	abs, e := filepath.Abs(dir)
 	must(e)
 	beads := filepath.Join(abs, ".beads")
-	must(os.MkdirAll(filepath.Join(beads, "dolt"), 0755))
-	meta, e := json.Marshal(map[string]any{"database": "dolt", "backend": "dolt", "dolt_mode": "server", "dolt_server_host": "127.0.0.1", "dolt_server_port": port, "dolt_server_user": "root", "dolt_database": database})
+	must(os.MkdirAll(filepath.Join(beads, "dolt"), 0700))
+	meta, e := json.Marshal(map[string]any{"database": "dolt", "backend": "dolt", "dolt_mode": "server", "dolt_server_host": "127.0.0.1", "dolt_server_user": "root", "dolt_database": database})
 	must(e)
 	must(os.WriteFile(filepath.Join(beads, "metadata.json"), meta, 0600))
+	must(os.WriteFile(filepath.Join(beads, "dolt-server.port"), []byte(strconv.Itoa(port)), 0600))
 	var env []string
 	for _, value := range os.Environ() {
 		if !strings.HasPrefix(value, "BEADS_") && !strings.HasPrefix(value, "BD_") {
 			env = append(env, value)
 		}
 	}
-	env = append(env, "BEADS_DIR="+beads, "BD_DISABLE_METRICS=1", "DO_NOT_TRACK=1")
+	env = append(env, "BEADS_DIR="+beads, "BD_DISABLE_METRICS=1", "DO_NOT_TRACK=1", "BEADS_DOLT_POOL_READ_TIMEOUT="+cliReadTimeout.String())
 	for _, args := range [][]string{{"list", "--all", "--limit", "0", "--metadata-field", "gc.root_bead_id=root-target", "--json"}, {"query", "metadata.gc.root_bead_id=root-target", "--all", "--limit", "0", "--json"}} {
 		start, cpuStart := time.Now(), cpuTicks()
 		var got []string
+		var payload string
 		for i := 0; i < reps; i++ {
 			cmd := osexec.Command(bdPath, args...)
 			cmd.Dir, cmd.Env = abs, env
@@ -428,6 +453,11 @@ func cliBench(database string, port, reps int, indexed bool) {
 				ID string `json:"id"`
 			}
 			must(json.Unmarshal(out, &rows))
+			var decoded any
+			must(json.Unmarshal(out, &decoded))
+			canonical, err := json.Marshal(decoded)
+			must(err)
+			payload = string(canonical)
 			got = nil
 			for _, row := range rows {
 				got = append(got, row.ID)
@@ -435,9 +465,47 @@ func cliBench(database string, port, reps int, indexed bool) {
 		}
 		if !indexed {
 			cliBaseline[args[0]] = got
+			cliBaselineJSON[args[0]] = payload
 		} else if !reflect.DeepEqual(cliBaseline[args[0]], got) {
 			panic(fmt.Sprintf("CLI %s changed after migration: %v != %v", args[0], cliBaseline[args[0]], got))
 		}
+		if indexed && cliBaselineJSON[args[0]] != payload {
+			panic("CLI result fields changed after migration")
+		}
 		fmt.Printf("CLI %s indexed=%v mean_ms=%.3f matches=%d cpu_ticks_per_call=%.3f\n", args[0], indexed, float64(time.Since(start).Microseconds())/1000/float64(reps), len(got), float64(cpuTicks()-cpuStart)/float64(reps))
 	}
+}
+
+func seedRelations(db *sql.DB, tier string, n int) {
+	start := time.Now()
+	depTable, labelTable, commentTable, targetColumn := "dependencies", "labels", "comments", "depends_on_issue_id"
+	if tier == "wisps" {
+		depTable, labelTable, commentTable, targetColumn = "wisp_dependencies", "wisp_labels", "wisp_comments", "depends_on_wisp_id"
+	}
+	var deps, labels, comments strings.Builder
+	depCount := 0
+	for i := 0; i < n; i++ {
+		id := fmt.Sprintf("bench-%s-%08d", tier, i)
+		fmt.Fprintf(&labels, "%s\tsample\n", id)
+		if i%8 >= 2 {
+			for edge := 0; edge < 2; edge++ {
+				target := fmt.Sprintf("bench-%s-%08d", tier, i/8*8+edge)
+				fmt.Fprintf(&deps, "%s\t%s\t%s\tblocks\n", depid.New(id, target), id, target)
+				depCount++
+			}
+		}
+		if i%10 == 0 {
+			fields := []sql.NullString{{String: id, Valid: true}, {String: "Example", Valid: true}, {String: "Example comment", Valid: true}, {String: "2024-01-01 00:00:00", Valid: true}}
+			fmt.Fprintf(&comments, "%s\t%s\tExample\tExample comment\t2024-01-01 00:00:00\n", rowid.New(commentTable, 0, rowid.Digest(fields)), id)
+		}
+	}
+	load := func(table, columns, data string) {
+		mysql.RegisterReaderHandler("membership-relations", func() io.Reader { return strings.NewReader(data) })
+		defer mysql.DeregisterReaderHandler("membership-relations")
+		exec(db, "LOAD DATA LOCAL INFILE 'Reader::membership-relations' INTO TABLE "+table+" FIELDS TERMINATED BY '\\t' ("+columns+")")
+	}
+	load(depTable, "id,issue_id,"+targetColumn+",type", deps.String())
+	load(labelTable, "issue_id,label", labels.String())
+	load(commentTable, "id,issue_id,author,text,created_at", comments.String())
+	fmt.Printf("relations %s deps=%d labels=%d comments=%d ms=%.3f\n", tier, depCount, n, (n+9)/10, float64(time.Since(start).Microseconds())/1000)
 }

@@ -2,6 +2,7 @@ package issueops
 
 import (
 	"errors"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -12,10 +13,10 @@ import (
 func TestMetadataIndexesIndependentCursorsAndScopedFallback(t *testing.T) {
 	for _, tc := range []struct {
 		name          string
-		main, ignored int
+		main, ignored string
 		want          MetadataIndexes
 	}{
-		{"old", 66, 26, 0}, {"issues only", 67, 26, IssuesRootMetadataIndex}, {"wisps only", 66, 27, WispsRootMetadataIndex}, {"both", 67, 27, IssuesRootMetadataIndex | WispsRootMetadataIndex},
+		{"old", "", "", 0}, {"issues only", RootMetadataIssuesMigrationHash, "", IssuesRootMetadataIndex}, {"wisps only", "", RootMetadataWispsMigrationHash, WispsRootMetadataIndex}, {"both", RootMetadataIssuesMigrationHash, RootMetadataWispsMigrationHash, IssuesRootMetadataIndex | WispsRootMetadataIndex}, {"unrelated lineage", "different-main-migration", "different-ignored-migration", 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			db, m, err := sqlmock.New()
@@ -23,8 +24,8 @@ func TestMetadataIndexesIndependentCursorsAndScopedFallback(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer db.Close()
-			m.ExpectQuery("SELECT MAX\\(version\\) FROM schema_migrations").WillReturnRows(sqlmock.NewRows([]string{"v"}).AddRow(tc.main))
-			m.ExpectQuery("SELECT MAX\\(version\\) FROM ignored_schema_migrations").WillReturnRows(sqlmock.NewRows([]string{"v"}).AddRow(tc.ignored))
+			m.ExpectQuery(regexp.QuoteMeta("SELECT content_hash FROM schema_migrations WHERE version = 67")).WillReturnRows(sqlmock.NewRows([]string{"v"}).AddRow(tc.main))
+			m.ExpectQuery(regexp.QuoteMeta("SELECT content_hash FROM ignored_schema_migrations WHERE version = 27")).WillReturnRows(sqlmock.NewRows([]string{"v"}).AddRow(tc.ignored))
 			caps := LoadMetadataIndexes(t.Context(), db)
 			if caps != tc.want {
 				t.Fatalf("caps=%v want %v", caps, tc.want)
@@ -61,8 +62,8 @@ func TestMetadataIndexesUnavailableCursorsUseJSON(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer db.Close()
-	m.ExpectQuery("SELECT MAX\\(version\\) FROM schema_migrations").WillReturnError(errors.New("old store"))
-	m.ExpectQuery("SELECT MAX\\(version\\) FROM ignored_schema_migrations").WillReturnRows(sqlmock.NewRows([]string{"v"}).AddRow(nil))
+	m.ExpectQuery(regexp.QuoteMeta("SELECT content_hash FROM schema_migrations WHERE version = 67")).WillReturnError(errors.New("old store"))
+	m.ExpectQuery(regexp.QuoteMeta("SELECT content_hash FROM ignored_schema_migrations WHERE version = 27")).WillReturnRows(sqlmock.NewRows([]string{"v"}).AddRow(nil))
 	if caps := LoadMetadataIndexes(t.Context(), db); caps != 0 {
 		t.Fatalf("caps=%v", caps)
 	}
