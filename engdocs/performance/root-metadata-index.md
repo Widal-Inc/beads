@@ -318,15 +318,14 @@ canonical CLI was exercised as a separate process on real conflicts with
 agreeing and differing roots. All eight combinations of default/all-fields
 and text/JSON passed: conflict identity remained present, metadata remained
 visible when requested or differing, and the derived field was absent.
-The
-final pinned lint wrapper passed formatting, native and Windows checks with
+The final pinned lint wrapper passed formatting, native and Windows checks with
 zero findings (5, 55 and 5 seconds). The canonical embedded-capable install,
 affected-package vet, migration hygiene and diff checks passed.
 
 These are standalone production probes and static checks. The added Go tests
 and `make test` remain unrun under the supplied Bazel-only agent rule: the
-attempted Bazel command exited 127, and this historical release branch has no
-Bazel executable or BUILD targets. The refinery must run
+attempted Bazel command exited 127 because Bazel is absent, and this historical
+release branch has no BUILD targets. The refinery must run
 `TestBuildConflictRowRootMetadataIndexPreservesPresentation`,
 `TestConflictOutputRootMetadataIndexCompatibility`, the explicitly enabled
 embedded conflict test, and its applicable final gates. Prior full-suite
