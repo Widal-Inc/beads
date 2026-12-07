@@ -2380,6 +2380,30 @@ func TestResolveBeadsDirForRepo(t *testing.T) {
 	})
 }
 
+func TestDiscoveryWalkBoundaries(t *testing.T) {
+	root := t.TempDir()
+	t.Setenv("TMPDIR", root)
+	t.Setenv("TMP", root)
+	t.Setenv("TEMP", root)
+	t.Setenv("BEADS_CEILING_DIRECTORIES", "")
+	for _, tt := range []struct {
+		name, start, dir string
+		want             bool
+	}{
+		{"missing fixture stays discoverable", filepath.Join(root, "fixture", "missing"), filepath.Join(root, "fixture"), true},
+		{"nested fixture excludes temp root", filepath.Join(root, "fixture"), root, false},
+		{"starting at temp root permits local store", root, root, true},
+		{"starting at temp root excludes parent", root, filepath.Dir(root), false},
+		{"sibling prefix is outside boundary", root + "-sibling", filepath.Dir(root), true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := discoveryCanVisit(tt.start, tt.dir); got != tt.want {
+				t.Fatalf("discoveryCanVisit(%q, %q) = %v, want %v", tt.start, tt.dir, got, tt.want)
+			}
+		})
+	}
+}
+
 func TestWorktreeFallbackRespectsDiscoveryBoundary(t *testing.T) {
 	mainDir, worktree := setupRegularWorktreeRepo(t)
 	mainBeads := filepath.Join(mainDir, ".beads")

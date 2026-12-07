@@ -47,6 +47,8 @@ beads_test_env_enter() {
     export GIT_CONFIG_GLOBAL="$root/gitconfig"
     export BEADS_TEST_IGNORE_REPO_CONFIG=1
     export TMPDIR="$root/tmp"
+    export TMP="$root/tmp"
+    export TEMP="$root/tmp"
     export BEADS_CEILING_DIRECTORIES="$root"
     export GIT_CEILING_DIRECTORIES="$root"
     export BD_MIGRATION_FREEZE_FILE="$root/no-freeze-marker"

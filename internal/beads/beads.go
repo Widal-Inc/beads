@@ -394,7 +394,8 @@ func checkRedirectInDir(beadsDir string) RedirectInfo {
 func findLocalBdsDirInRepo() string {
 	// Get git repo root
 	repoRoot := git.GetRepoRoot()
-	if repoRoot == "" {
+	cwd, err := os.Getwd()
+	if err != nil || !discoveryCanReachRepoRoot(cwd, repoRoot) {
 		return ""
 	}
 
@@ -445,7 +446,6 @@ func findLocalBeadsDir() string {
 	}
 
 	// Walk up directory tree
-
 	for dir := cwd; dir != "/" && dir != "." && discoveryCanVisit(cwd, dir); {
 		beadsDir := filepath.Join(dir, ".beads")
 		if info, err := os.Stat(beadsDir); err == nil && info.IsDir() {
@@ -609,7 +609,7 @@ func FindBeadsDirFrom(startDir string) string {
 	jjSecondaryRoot := ""
 	jjPrimaryBeadsDir := ""
 	jjPrimaryHasDB := false
-	if root, ok := git.JJSecondaryWorkspaceRootFrom(startDir); ok {
+	if root, ok := git.JJSecondaryWorkspaceRootFrom(startDir); ok && discoveryCanReachRepoRoot(startDir, root) {
 		jjSecondaryRoot = utils.CanonicalizePath(root)
 		if primaryRoot, err := git.GetJJPrimaryWorkspaceRootFrom(startDir); err == nil && primaryRoot != "" {
 			primaryBeadsDir := filepath.Join(primaryRoot, ".beads")
@@ -1112,8 +1112,8 @@ func discoveryCanReachRepoRoot(start, repoRoot string) bool {
 	if repoRoot == "" {
 		return false
 	}
-	repoRoot = utils.CanonicalizePath(repoRoot)
-	for dir := utils.CanonicalizePath(start); discoveryCanVisit(start, dir); dir = filepath.Dir(dir) {
+	repoRoot = canonicalizeDiscoveryPath(repoRoot)
+	for dir := canonicalizeDiscoveryPath(start); discoveryCanVisit(start, dir); dir = filepath.Dir(dir) {
 		if dir == repoRoot {
 			return true
 		}
@@ -1129,14 +1129,14 @@ func discoveryCanReachRepoRoot(start, repoRoot string) bool {
 // own workspace, but never its parent. Explicit BEADS_DIR and redirects remain
 // authoritative.
 func discoveryCanVisit(start, dir string) bool {
-	start = utils.CanonicalizePath(start)
-	dir = utils.CanonicalizePath(dir)
+	start = canonicalizeDiscoveryPath(start)
+	dir = canonicalizeDiscoveryPath(dir)
 	bounds := append(filepath.SplitList(os.Getenv("BEADS_CEILING_DIRECTORIES")), os.TempDir())
 	for _, bound := range bounds {
 		if bound == "" {
 			continue
 		}
-		bound = utils.CanonicalizePath(bound)
+		bound = canonicalizeDiscoveryPath(bound)
 		rel, err := filepath.Rel(bound, start)
 		if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
 			continue
@@ -1150,6 +1150,17 @@ func discoveryCanVisit(start, dir string) bool {
 		}
 	}
 	return true
+}
+
+// Resolve the existing prefix even when discovery starts at a missing path.
+// Otherwise a symlink such as /var -> /private/var can hide a temp boundary.
+func canonicalizeDiscoveryPath(path string) string {
+	path = utils.CanonicalizePath(path)
+	parent := filepath.Dir(path)
+	if _, err := os.Stat(path); err == nil || parent == path {
+		return path
+	}
+	return filepath.Join(canonicalizeDiscoveryPath(parent), filepath.Base(path))
 }
 
 func gitPathForRepo(repoPath, path string) string {
@@ -1376,7 +1387,8 @@ func FindAllDatabases() []DatabaseInfo {
 	gitRoot := findGitRoot()
 
 	// Walk up directory tree
-	for {
+	origin := dir
+	for discoveryCanVisit(origin, dir) {
 		beadsDir := filepath.Join(dir, ".beads")
 		if info, err := os.Stat(beadsDir); err == nil && info.IsDir() {
 			// Follow redirect if present

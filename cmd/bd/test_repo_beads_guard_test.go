@@ -291,7 +291,7 @@ func diffSnapshots(before, after map[string]fileSnap) string {
 			continue
 		}
 		// Ignore mtime-only changes, but catch same-size overwrites of config
-		// and metadata. The recursive Dolt snapshots only record sizes.
+		// and metadata.
 		if b.size != a.size {
 			out += fmt.Sprintf("- %s: size %d → %d\n", name, b.size, a.size)
 		} else if b.digest != a.digest || b.readErr != a.readErr {
