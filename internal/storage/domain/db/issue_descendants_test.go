@@ -118,3 +118,53 @@ func (s *testSuite) TestGetDescendantsFilteredByStatus() {
 	s.ElementsMatch([]string{"bd-f-a", "bd-f-r.1"}, ids,
 		"only open descendants must be returned; the per-level filter must apply across edge and dotted branches")
 }
+
+// The list filter and recursive tree use different target sets: external
+// parents participate in a list, but not in this release's recursive walk.
+func (s *testSuite) TestParentTypedTargetsAndMixedDottedTraversal() {
+	r := s.issueRepo()
+	for _, tc := range []struct {
+		id   string
+		wisp bool
+	}{
+		{"typed-root", false}, {"typed-issue", false}, {"typed-wisp", true},
+		{"typed-back", false}, {"typed-root.1", false}, {"typed-root.2", true},
+		{"typed-root.1.3", false}, {"typed-below-dot", true},
+		{"typed-wisp.4", false}, {"typed-external", false}, {"typed-root.9", false},
+	} {
+		s.Require().NoError(r.Insert(s.Ctx(), newTestIssue(tc.id, tc.id), "tester", domain.InsertIssueOpts{UseWispsTable: tc.wisp}))
+	}
+	for _, e := range []struct{ table, child, col, parent string }{
+		{"dependencies", "typed-issue", "depends_on_issue_id", "typed-root"},
+		{"wisp_dependencies", "typed-wisp", "depends_on_issue_id", "typed-root"},
+		{"dependencies", "typed-back", "depends_on_wisp_id", "typed-wisp"},
+		{"wisp_dependencies", "typed-below-dot", "depends_on_issue_id", "typed-root.1"},
+		{"dependencies", "typed-external", "depends_on_external", "typed-root"},
+		{"dependencies", "typed-root.9", "depends_on_issue_id", "typed-issue"},
+	} {
+		_, err := s.db.ExecContext(s.Ctx(), "INSERT INTO "+e.table+" (id,issue_id,"+e.col+",type,created_by) VALUES (UUID(),?,?,'parent-child','tester')", e.child, e.parent)
+		s.Require().NoError(err)
+	}
+	root := "typed-root"
+	direct, err := r.SearchAcrossIssuesAndWisps(s.Ctx(), "", types.IssueFilter{ParentID: &root, SortBy: "id"})
+	s.Require().NoError(err)
+	ids := func(items []*types.Issue) []string {
+		got := make([]string, len(items))
+		for i, row := range items {
+			got[i] = row.ID
+		}
+		return got
+	}
+	s.Equal([]string{"typed-external", "typed-issue", "typed-root.1", "typed-root.1.3", "typed-root.2", "typed-wisp"}, ids(direct.Items))
+	tree, err := r.GetDescendants(s.Ctx(), root, types.IssueFilter{})
+	s.Require().NoError(err)
+	s.ElementsMatch([]string{"typed-issue", "typed-wisp", "typed-back", "typed-root.1", "typed-root.2", "typed-root.1.3", "typed-below-dot", "typed-wisp.4", "typed-root.9"}, ids(tree))
+	// Filtered-out intermediates still stop traversal, rather than promoting children.
+	_, err = s.db.ExecContext(s.Ctx(), "UPDATE wisps SET status='closed' WHERE id='typed-wisp'")
+	s.Require().NoError(err)
+	open := types.StatusOpen
+	tree, err = r.GetDescendants(s.Ctx(), root, types.IssueFilter{Status: &open})
+	s.Require().NoError(err)
+	s.NotContains(ids(tree), "typed-back")
+	s.NotContains(ids(tree), "typed-wisp.4")
+}
