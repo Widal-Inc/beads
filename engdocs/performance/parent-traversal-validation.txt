@@ -1,0 +1,62 @@
+Release base: ee9e56b3dc7c047c8f5f956730103b0893fb8c5f
+Deployed source checked: 8069698ea7c90fe81f9291296430e94f79239170
+Production SQL implementation: 5eff971b13df44fe8192780b782a66342778339b
+
+Canonical control build:
+CGO_ENABLED=0 GOFLAGS="-overlay=$PWD/.scratch/before-overlay.json" make install SKIP_UPDATE_CHECK=1 INSTALL_DIR="$PWD/.scratch/before-bin"
+PASS; overlay substitutes only the base filter.go and issue_descendants.go.
+Canonical changed build:
+CGO_ENABLED=0 make install SKIP_UPDATE_CHECK=1 INSTALL_DIR="$PWD/.scratch/after-bin"
+PASS; same release dependencies and synthetic server schema.
+Control CLI SHA256: fbfef52563955a2a253642ce54727f543895875e8002ac0a0373b03c7873f332
+Changed CLI SHA256: 4b811956f46629366de059ea5b2a5a918345a22c5594e28442ed7599543cc08a
+
+PATH="$PWD/.scratch/lint-tools:$PATH" BD_LINT_NEW_FROM_MERGE_BASE=origin/baseline/her-551-v1.3.4 make ci-pr-lint
+PASS formatting, native and Windows; zero findings. Final native/Windows 14s/5s.
+First launcher attempt used go run under GOOS=windows and could not execute the cross-built tool; replaced with pinned native golangci-lint v2.10.1 executable. That retry passed.
+First diagnostic flagged benchmark-only concatenated SQL; fixed with narrowly documented constant-table/bound-value suppression. No production lint waiver.
+
+go vet -tags gms_pure_go ./internal/storage/sqlbuild ./internal/storage/domain/db ./internal/storage/dolt ./scripts/parent-bench
+PASS; includes type-checking Go regression tests/benchmark, not test execution.
+
+bazel test //internal/storage/sqlbuild:sqlbuild_test --config=ci --test_output=all
+UNRUN, exit127: bazel not installed; historical branch has no BUILD files.
+make -n test
+Confirms make test invokes scripts/test.sh (Go tests). make test and Go test suites UNRUN under supplied Bazel-only agent rule. No suite pass claimed.
+
+git diff --check
+PASS.
+
+Dolt server: 2.7.3; owned loopback port18526, data_dir under work_dir/.scratch/dolt-parent. All databases uniquely created and dropped by production-path harness. No production stores/deployment/release touched.
+All timings exclude fixture seeding/migration/ANALYZE. Shared host and small sample sizes; table plans and output parity support narrower claims than whole-command speed guarantees.
+
+Standalone small-fixture storage/CLI parity: PASS13/13 complete ordered JSON snapshots.
+Small-fixture tree membership: 124 IDs, SHA256 55e975f6ee04169388dfe39e4f4b9e65ea94913fbaa6cadf9cfcb353433fe76b both sides.
+Filtered tree with SkipWisps: 6 IDs, SHA256 1cf9e65da35129975c8816b61c5e8873512b3dd664b2f81dbbdbc43f99a28941 both sides.
+Old-row direct-filter parity: PASS64 target combinations x7 parent values on real Dolt, both sides.
+
+Cycle runtime checks: INCOMPLETE. Original control's post-timing cycle query was explicitly cancelled at612s (owned server connection61). Its completed measurements and parity evidence remain valid; the aborted control is not a whole-harness pass. Bounded small fixtures on both source variants hit a15s deadline after removing unrelated history. Existing UNION ALL semantics remain unchanged, but no runtime recursion-limit-error parity pass is claimed. Do not interpret process exit0 for a censored probe as a test-suite pass.
+Full proxied-server process startup and embedded mode were not exercised; actual classic and repository storage paths and direct SQL-server CLI processes were exercised.
+15a01d8465b7d00f0c7092ff910fe8d9908711ba851b9257dd2ecd83f9e984dc  internal/storage/sqlbuild/filter.go
+bb463d8dfc691a766faef4a59996c7ad5698ff8439b6b6fdfd2a8cda948b51e8  internal/storage/domain/db/issue_descendants.go
+b42edb95c7bbfdbfe6e3a5d8b8c8c7ef0c3e61e0743d90a7eed8ce4dd33aac8c  scripts/parent-bench/main.go
+
+Final probe session-state repair: 6d30f5d960480904b6820f1f2f207efe3a27e554.
+The first historical control completed all seven SQL/storage measurements and its120s tree bound, then hit a fixture FK error after the timeout replaced its connection. The repair restores foreign_key_checks=0 as well as USE database. Owned disposable server defaults were temporarily set to0 for the in-flight indexed fixture, then restored to1 before fresh migrations; no production settings were touched. A control CLI-parity repeat skips the already censored historical tree. This is a fixture-only repair, not a product/schema fix.
+Final lint retry after this repair: formatting6s, native11s, Windows10s, zero findings; affected vet PASS.
+7f7a59b330a1811093271971d7b14297d8445291dede119b019ee4656517db9a  scripts/parent-bench/main.go
+
+Historical result parity: PASS12/12 complete ordered JSON snapshots (seven SQL/storage paths and five actual CLI variants); representative result parity PASS13/13. Both historical recursive probes are INCOMPLETE at120s. The completed control CLI repeat does not rerun this censored tree.
+make -n bazel-sync: unavailable, no such target on historical branch.
+information_schema
+mysql
+PASS no owned fixture databases remain; own-server dropped fixtures purged
+query value type=[]uint8 preview=WITH RECURSIVE descendants AS (
+    SELECT i.id, 'i' AS src, 'e' AS via
+    FROM issues i
+    JOIN dependencies d ON d.issue_id = i.id
+    WHERE d.type = 'paren
+Cancelling own parent benchmark cycle query id=61 elapsed=612 seconds
+filtered-tree skipWisps=true rows=6 sorted_ids_sha256=1cf9e65da35129975c8816b61c5e8873512b3dd664b2f81dbbdbc43f99a28941
+PASS 64 old-row target combinations x 7 parent values; dotted fallback and SQL binding parity
+cycle INCOMPLETE: context deadline exceeded

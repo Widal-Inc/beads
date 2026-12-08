@@ -1,0 +1,377 @@
+dolt=2.7.3 edges_per_tier=50000 reps=3
+seed issues 0/50000
+seed issues 5000/50000
+seed issues 10000/50000
+seed issues 15000/50000
+seed issues 20000/50000
+seed issues 25000/50000
+seed issues 30000/50000
+seed issues 35000/50000
+seed issues 40000/50000
+seed issues 45000/50000
+seed wisps 0/50000
+seed wisps 5000/50000
+seed wisps 10000/50000
+seed wisps 15000/50000
+seed wisps 20000/50000
+seed wisps 25000/50000
+seed wisps 30000/50000
+seed wisps 35000/50000
+seed wisps 40000/50000
+seed wisps 45000/50000
+seed complete
+PLAN issues
+Project
+ ├─ columns: [issues.id]
+ └─ Filter
+     ├─ (InSubquery
+     │   ├─ left: issues.id
+     │   └─ right: Subquery
+     │       ├─ cacheable: true
+     │       └─ Union all
+     │           ├─ Union all
+     │           │   ├─ Project
+     │           │   │   ├─ columns: [dependencies.issue_id]
+     │           │   │   └─ Filter
+     │           │   │       ├─ (dependencies.type = 'parent-child')
+     │           │   │       └─ IndexedTableAccess(dependencies)
+     │           │   │           ├─ index: [dependencies.depends_on_issue_id]
+     │           │   │           ├─ filters: [{[tree-000, tree-000]}]
+     │           │   │           └─ columns: [issue_id type depends_on_issue_id]
+     │           │   └─ Project
+     │           │       ├─ columns: [dependencies.issue_id]
+     │           │       └─ Filter
+     │           │           ├─ ((dependencies.type = 'parent-child') AND dependencies.depends_on_issue_id IS NULL)
+     │           │           └─ IndexedTableAccess(dependencies)
+     │           │               ├─ index: [dependencies.depends_on_wisp_id]
+     │           │               ├─ filters: [{[tree-000, tree-000]}]
+     │           │               └─ columns: [issue_id type depends_on_issue_id depends_on_wisp_id]
+     │           └─ Project
+     │               ├─ columns: [dependencies.issue_id]
+     │               └─ Filter
+     │                   ├─ (dependencies.depends_on_issue_id IS NULL AND dependencies.depends_on_wisp_id IS NULL)
+     │                   └─ IndexedTableAccess(dependencies)
+     │                       ├─ index: [dependencies.type,dependencies.depends_on_external]
+     │                       ├─ filters: [{[parent-child, parent-child], [tree-000, tree-000]}]
+     │                       └─ columns: [issue_id type depends_on_issue_id depends_on_wisp_id depends_on_external]
+     │   OR (((issues.id >= 'tree-000.') AND (issues.id < 'tree-000/')) AND (NOT(InSubquery
+     │   ├─ left: issues.id
+     │   └─ right: Subquery
+     │       ├─ cacheable: true
+     │       └─ Project
+     │           ├─ columns: [dependencies.issue_id]
+     │           └─ IndexedTableAccess(dependencies)
+     │               ├─ index: [dependencies.type,dependencies.depends_on_external]
+     │               ├─ filters: [{[parent-child, parent-child], [NULL, ∞)}]
+     │               └─ columns: [issue_id type]
+     │  ))))
+     └─ IndexedTableAccess(issues)
+         ├─ index: [issues.id]
+         └─ filters: [{[NULL, ∞)}]
+filter-issues median_ms=1285.417 max_ms=1332.680 sha256=b93a08d8814a30b94c6d7e69685593c7b9e3a0ccf4132f1ab3b48627ca5605d2
+PLAN wisps
+Project
+ ├─ columns: [wisps.id]
+ └─ Filter
+     ├─ (InSubquery
+     │   ├─ left: wisps.id
+     │   └─ right: Subquery
+     │       ├─ cacheable: true
+     │       └─ Union all
+     │           ├─ Union all
+     │           │   ├─ Project
+     │           │   │   ├─ columns: [wisp_dependencies.issue_id]
+     │           │   │   └─ Filter
+     │           │   │       ├─ (wisp_dependencies.type = 'parent-child')
+     │           │   │       └─ IndexedTableAccess(wisp_dependencies)
+     │           │   │           ├─ index: [wisp_dependencies.depends_on_issue_id]
+     │           │   │           ├─ filters: [{[tree-000, tree-000]}]
+     │           │   │           └─ columns: [issue_id depends_on_issue_id type]
+     │           │   └─ Project
+     │           │       ├─ columns: [wisp_dependencies.issue_id]
+     │           │       └─ Filter
+     │           │           ├─ wisp_dependencies.depends_on_issue_id IS NULL
+     │           │           └─ IndexedTableAccess(wisp_dependencies)
+     │           │               ├─ index: [wisp_dependencies.type,wisp_dependencies.depends_on_wisp_id]
+     │           │               ├─ filters: [{[parent-child, parent-child], [tree-000, tree-000]}]
+     │           │               └─ columns: [issue_id depends_on_issue_id depends_on_wisp_id type]
+     │           └─ Project
+     │               ├─ columns: [wisp_dependencies.issue_id]
+     │               └─ Filter
+     │                   ├─ (wisp_dependencies.depends_on_issue_id IS NULL AND wisp_dependencies.depends_on_wisp_id IS NULL)
+     │                   └─ IndexedTableAccess(wisp_dependencies)
+     │                       ├─ index: [wisp_dependencies.type,wisp_dependencies.depends_on_external]
+     │                       ├─ filters: [{[parent-child, parent-child], [tree-000, tree-000]}]
+     │                       └─ columns: [issue_id depends_on_issue_id depends_on_wisp_id depends_on_external type]
+     │   OR (((wisps.id >= 'tree-000.') AND (wisps.id < 'tree-000/')) AND (NOT(InSubquery
+     │   ├─ left: wisps.id
+     │   └─ right: Subquery
+     │       ├─ cacheable: true
+     │       └─ Project
+     │           ├─ columns: [wisp_dependencies.issue_id]
+     │           └─ IndexedTableAccess(wisp_dependencies)
+     │               ├─ index: [wisp_dependencies.type]
+     │               ├─ filters: [{[parent-child, parent-child]}]
+     │               └─ columns: [issue_id type]
+     │  ))))
+     └─ IndexedTableAccess(wisps)
+         ├─ index: [wisps.id]
+         └─ filters: [{[NULL, ∞)}]
+filter-wisps median_ms=874.285 max_ms=1064.064 sha256=480dce34bb892216b6d6d8fb81501f69240549505271aa01012659056e64e082
+classic-counts-skipWisps=false median_ms=6950.345 max_ms=7194.416 sha256=1ea4e2666eb83d1f330a429f14f05a36d88b0837dea946587c6ddb9a5f674ceb
+repository-counts-skipWisps=false median_ms=2085.824 max_ms=2118.298 sha256=1ea4e2666eb83d1f330a429f14f05a36d88b0837dea946587c6ddb9a5f674ceb
+classic-counts-skipWisps=true median_ms=2747.582 max_ms=3982.921 sha256=5e6fcd337c6f117c4fd2698542b68196b6b7af48a0049fbdfe595701b79795cd
+repository-counts-skipWisps=true median_ms=3013.198 max_ms=3888.482 sha256=5e6fcd337c6f117c4fd2698542b68196b6b7af48a0049fbdfe595701b79795cd
+wisp-plane median_ms=2034.991 max_ms=3662.432 sha256=6662b65363b84c399fb9f77f1cdbb0c91ed6b68231994001c80d606163b62455
+Project
+ ├─ columns: [descendants.id, descendants.src]
+ └─ SubqueryAlias
+     ├─ name: descendants
+     ├─ outerVisibility: false
+     ├─ isLateral: false
+     ├─ cacheable: true
+     ├─ colSet: (850-852)
+     ├─ tableId: 25
+     └─ RecursiveCTE
+         └─ Union all
+             ├─ Union all
+             │   ├─ Union all
+             │   │   ├─ Union all
+             │   │   │   ├─ Union all
+             │   │   │   │   ├─ Union all
+             │   │   │   │   │   ├─ Project
+             │   │   │   │   │   │   ├─ columns: [i.id, 'i' as src, 'e' as via]
+             │   │   │   │   │   │   └─ LookupJoin
+             │   │   │   │   │   │       ├─ Filter
+             │   │   │   │   │   │       │   ├─ (d.type = 'parent-child')
+             │   │   │   │   │   │       │   └─ TableAlias(d)
+             │   │   │   │   │   │       │       └─ IndexedTableAccess(dependencies)
+             │   │   │   │   │   │       │           ├─ index: [dependencies.depends_on_issue_id]
+             │   │   │   │   │   │       │           ├─ filters: [{[tree-000, tree-000]}]
+             │   │   │   │   │   │       │           └─ columns: [issue_id type depends_on_issue_id]
+             │   │   │   │   │   │       └─ TableAlias(i)
+             │   │   │   │   │   │           └─ IndexedTableAccess(issues)
+             │   │   │   │   │   │               ├─ index: [issues.id]
+             │   │   │   │   │   │               ├─ columns: [id]
+             │   │   │   │   │   │               └─ keys: d.issue_id
+             │   │   │   │   │   └─ Project
+             │   │   │   │   │       ├─ columns: [i.id, 'i' as src, 'e' as via]
+             │   │   │   │   │       └─ LookupJoin
+             │   │   │   │   │           ├─ Filter
+             │   │   │   │   │           │   ├─ ((d.type = 'parent-child') AND d.depends_on_issue_id IS NULL)
+             │   │   │   │   │           │   └─ TableAlias(d)
+             │   │   │   │   │           │       └─ IndexedTableAccess(dependencies)
+             │   │   │   │   │           │           ├─ index: [dependencies.depends_on_wisp_id]
+             │   │   │   │   │           │           ├─ filters: [{[tree-000, tree-000]}]
+             │   │   │   │   │           │           └─ columns: [issue_id type depends_on_issue_id depends_on_wisp_id]
+             │   │   │   │   │           └─ TableAlias(i)
+             │   │   │   │   │               └─ IndexedTableAccess(issues)
+             │   │   │   │   │                   ├─ index: [issues.id]
+             │   │   │   │   │                   ├─ columns: [id]
+             │   │   │   │   │                   └─ keys: d.issue_id
+             │   │   │   │   └─ Project
+             │   │   │   │       ├─ columns: [i.id, 'i' as src, 'd' as via]
+             │   │   │   │       └─ Project
+             │   │   │   │           ├─ columns: [i.id, i.content_hash, i.title, i.description, i.design, i.acceptance_criteria, i.notes, i.status, i.priority, i.issue_type, i.assignee, i.estimated_minutes, i.created_at, i.created_by, i.owner, i.updated_at, i.closed_at, i.closed_by_session, i.external_ref, i.spec_id, i.compaction_level, i.compacted_at, i.compacted_at_commit, i.original_size, i.sender, i.ephemeral, i.wisp_type, i.pinned, i.is_template, i.mol_type, i.work_type, i.source_system, i.metadata, i.source_repo, i.close_reason, i.event_kind, i.actor, i.target, i.payload, i.await_type, i.await_id, i.timeout_ns, i.waiters, i.hook_bead, i.role_bead, i.agent_state, i.last_activity, i.role_type, i.rig, i.due_at, i.defer_until, i.no_history, i.started_at, i.is_blocked, i.row_lock, i.storage_class, i.metadata_root_bead_id]
+             │   │   │   │           └─ Filter
+             │   │   │   │               ├─ dependencies.issue_id IS NULL
+             │   │   │   │               └─ LeftOuterMergeJoin
+             │   │   │   │                   ├─ cmp: (i.id = dependencies.issue_id)
+             │   │   │   │                   ├─ Filter
+             │   │   │   │                   │   ├─ ((i.id >= 'tree-000.') AND (i.id < 'tree-000/'))
+             │   │   │   │                   │   └─ TableAlias(i)
+             │   │   │   │                   │       └─ IndexedTableAccess(issues)
+             │   │   │   │                   │           ├─ index: [issues.id]
+             │   │   │   │                   │           └─ filters: [{[tree-000., ∞)}]
+             │   │   │   │                   └─ Project
+             │   │   │   │                       ├─ columns: [dependencies.issue_id]
+             │   │   │   │                       └─ Filter
+             │   │   │   │                           ├─ (dependencies.type = 'parent-child')
+             │   │   │   │                           └─ IndexedTableAccess(dependencies)
+             │   │   │   │                               ├─ index: [dependencies.issue_id,dependencies.depends_on_wisp_id]
+             │   │   │   │                               └─ filters: [{[NULL, ∞), [NULL, ∞)}]
+             │   │   │   └─ Project
+             │   │   │       ├─ columns: [w.id, 'w' as src, 'e' as via]
+             │   │   │       └─ LookupJoin
+             │   │   │           ├─ Filter
+             │   │   │           │   ├─ (wd.type = 'parent-child')
+             │   │   │           │   └─ TableAlias(wd)
+             │   │   │           │       └─ IndexedTableAccess(wisp_dependencies)
+             │   │   │           │           ├─ index: [wisp_dependencies.depends_on_issue_id]
+             │   │   │           │           ├─ filters: [{[tree-000, tree-000]}]
+             │   │   │           │           └─ columns: [issue_id depends_on_issue_id type]
+             │   │   │           └─ TableAlias(w)
+             │   │   │               └─ IndexedTableAccess(wisps)
+             │   │   │                   ├─ index: [wisps.id]
+             │   │   │                   ├─ columns: [id]
+             │   │   │                   └─ keys: wd.issue_id
+             │   │   └─ Project
+             │   │       ├─ columns: [w.id, 'w' as src, 'e' as via]
+             │   │       └─ LookupJoin
+             │   │           ├─ Filter
+             │   │           │   ├─ wd.depends_on_issue_id IS NULL
+             │   │           │   └─ TableAlias(wd)
+             │   │           │       └─ IndexedTableAccess(wisp_dependencies)
+             │   │           │           ├─ index: [wisp_dependencies.type,wisp_dependencies.depends_on_wisp_id]
+             │   │           │           ├─ filters: [{[parent-child, parent-child], [tree-000, tree-000]}]
+             │   │           │           └─ columns: [issue_id depends_on_issue_id depends_on_wisp_id type]
+             │   │           └─ TableAlias(w)
+             │   │               └─ IndexedTableAccess(wisps)
+             │   │                   ├─ index: [wisps.id]
+             │   │                   ├─ columns: [id]
+             │   │                   └─ keys: wd.issue_id
+             │   └─ Project
+             │       ├─ columns: [w.id, 'w' as src, 'd' as via]
+             │       └─ Project
+             │           ├─ columns: [w.id, w.content_hash, w.title, w.description, w.design, w.acceptance_criteria, w.notes, w.status, w.priority, w.issue_type, w.assignee, w.estimated_minutes, w.created_at, w.created_by, w.owner, w.updated_at, w.closed_at, w.closed_by_session, w.external_ref, w.spec_id, w.compaction_level, w.compacted_at, w.compacted_at_commit, w.original_size, w.sender, w.ephemeral, w.wisp_type, w.pinned, w.is_template, w.mol_type, w.work_type, w.source_system, w.metadata, w.source_repo, w.close_reason, w.event_kind, w.actor, w.target, w.payload, w.await_type, w.await_id, w.timeout_ns, w.waiters, w.hook_bead, w.role_bead, w.agent_state, w.last_activity, w.role_type, w.rig, w.due_at, w.defer_until, w.no_history, w.started_at, w.row_lock, w.storage_class, w.is_blocked, w.metadata_root_bead_id]
+             │           └─ Filter
+             │               ├─ wisp_dependencies.issue_id IS NULL
+             │               └─ LeftOuterMergeJoin
+             │                   ├─ cmp: (w.id = wisp_dependencies.issue_id)
+             │                   ├─ Filter
+             │                   │   ├─ ((w.id >= 'tree-000.') AND (w.id < 'tree-000/'))
+             │                   │   └─ TableAlias(w)
+             │                   │       └─ IndexedTableAccess(wisps)
+             │                   │           ├─ index: [wisps.id]
+             │                   │           └─ filters: [{[tree-000., ∞)}]
+             │                   └─ Project
+             │                       ├─ columns: [wisp_dependencies.issue_id]
+             │                       └─ Filter
+             │                           ├─ (wisp_dependencies.type = 'parent-child')
+             │                           └─ IndexedTableAccess(wisp_dependencies)
+             │                               ├─ index: [wisp_dependencies.issue_id,wisp_dependencies.depends_on_wisp_id]
+             │                               └─ filters: [{[NULL, ∞), [NULL, ∞)}]
+             └─ Union all
+                 ├─ Union all
+                 │   ├─ Union all
+                 │   │   ├─ Union all
+                 │   │   │   ├─ Union all
+                 │   │   │   │   ├─ Project
+                 │   │   │   │   │   ├─ columns: [i.id, 'i' as src, 'e' as via]
+                 │   │   │   │   │   └─ LookupJoin
+                 │   │   │   │   │       ├─ LookupJoin
+                 │   │   │   │   │       │   ├─ TableAlias(p)
+                 │   │   │   │   │       │   │   └─ RecursiveTable(descendants)
+                 │   │   │   │   │       │   └─ Filter
+                 │   │   │   │   │       │       ├─ (d.type = 'parent-child')
+                 │   │   │   │   │       │       └─ TableAlias(d)
+                 │   │   │   │   │       │           └─ IndexedTableAccess(dependencies)
+                 │   │   │   │   │       │               ├─ index: [dependencies.type,dependencies.depends_on_issue_id]
+                 │   │   │   │   │       │               ├─ columns: [issue_id type depends_on_issue_id]
+                 │   │   │   │   │       │               └─ keys: 'parent-child', p.id
+                 │   │   │   │   │       └─ TableAlias(i)
+                 │   │   │   │   │           └─ IndexedTableAccess(issues)
+                 │   │   │   │   │               ├─ index: [issues.id]
+                 │   │   │   │   │               ├─ columns: [id]
+                 │   │   │   │   │               └─ keys: d.issue_id
+                 │   │   │   │   └─ Project
+                 │   │   │   │       ├─ columns: [i.id, 'i' as src, 'e' as via]
+                 │   │   │   │       └─ LookupJoin
+                 │   │   │   │           ├─ LookupJoin
+                 │   │   │   │           │   ├─ TableAlias(p)
+                 │   │   │   │           │   │   └─ RecursiveTable(descendants)
+                 │   │   │   │           │   └─ Filter
+                 │   │   │   │           │       ├─ ((d.type = 'parent-child') AND d.depends_on_issue_id IS NULL)
+                 │   │   │   │           │       └─ TableAlias(d)
+                 │   │   │   │           │           └─ IndexedTableAccess(dependencies)
+                 │   │   │   │           │               ├─ index: [dependencies.type,dependencies.depends_on_wisp_id]
+                 │   │   │   │           │               ├─ columns: [issue_id type depends_on_issue_id depends_on_wisp_id]
+                 │   │   │   │           │               └─ keys: 'parent-child', p.id
+                 │   │   │   │           └─ TableAlias(i)
+                 │   │   │   │               └─ IndexedTableAccess(issues)
+                 │   │   │   │                   ├─ index: [issues.id]
+                 │   │   │   │                   ├─ columns: [id]
+                 │   │   │   │                   └─ keys: d.issue_id
+                 │   │   │   └─ Project
+                 │   │   │       ├─ columns: [i.id, 'i' as src, 'd' as via]
+                 │   │   │       └─ Filter
+                 │   │   │           ├─ (p.via = 'e')
+                 │   │   │           └─ Project
+                 │   │   │               ├─ columns: [p.id, p.src, p.via, i.id, i.content_hash, i.title, i.description, i.design, i.acceptance_criteria, i.notes, i.status, i.priority, i.issue_type, i.assignee, i.estimated_minutes, i.created_at, i.created_by, i.owner, i.updated_at, i.closed_at, i.closed_by_session, i.external_ref, i.spec_id, i.compaction_level, i.compacted_at, i.compacted_at_commit, i.original_size, i.sender, i.ephemeral, i.wisp_type, i.pinned, i.is_template, i.mol_type, i.work_type, i.source_system, i.metadata, i.source_repo, i.close_reason, i.event_kind, i.actor, i.target, i.payload, i.await_type, i.await_id, i.timeout_ns, i.waiters, i.hook_bead, i.role_bead, i.agent_state, i.last_activity, i.role_type, i.rig, i.due_at, i.defer_until, i.no_history, i.started_at, i.is_blocked, i.row_lock, i.storage_class, i.metadata_root_bead_id]
+                 │   │   │               └─ Filter
+                 │   │   │                   ├─ dependencies.issue_id IS NULL
+                 │   │   │                   └─ LeftOuterLookupJoin
+                 │   │   │                       ├─ InnerJoin
+                 │   │   │                       │   ├─ i.id LIKE concat(p.id,'.%')
+                 │   │   │                       │   ├─ TableAlias(p)
+                 │   │   │                       │   │   └─ RecursiveTable(descendants)
+                 │   │   │                       │   └─ TableAlias(i)
+                 │   │   │                       │       └─ Table
+                 │   │   │                       │           └─ name: issues
+                 │   │   │                       └─ Project
+                 │   │   │                           ├─ columns: [dependencies.issue_id]
+                 │   │   │                           └─ Filter
+                 │   │   │                               ├─ (dependencies.type = 'parent-child')
+                 │   │   │                               └─ IndexedTableAccess(dependencies)
+                 │   │   │                                   ├─ index: [dependencies.issue_id]
+                 │   │   │                                   └─ keys: i.id
+                 │   │   └─ Project
+                 │   │       ├─ columns: [w.id, 'w' as src, 'e' as via]
+                 │   │       └─ LookupJoin
+                 │   │           ├─ LookupJoin
+                 │   │           │   ├─ TableAlias(p)
+                 │   │           │   │   └─ RecursiveTable(descendants)
+                 │   │           │   └─ Filter
+                 │   │           │       ├─ (wd.type = 'parent-child')
+                 │   │           │       └─ TableAlias(wd)
+                 │   │           │           └─ IndexedTableAccess(wisp_dependencies)
+                 │   │           │               ├─ index: [wisp_dependencies.type,wisp_dependencies.depends_on_issue_id]
+                 │   │           │               ├─ columns: [issue_id depends_on_issue_id type]
+                 │   │           │               └─ keys: 'parent-child', p.id
+                 │   │           └─ TableAlias(w)
+                 │   │               └─ IndexedTableAccess(wisps)
+                 │   │                   ├─ index: [wisps.id]
+                 │   │                   ├─ columns: [id]
+                 │   │                   └─ keys: wd.issue_id
+                 │   └─ Project
+                 │       ├─ columns: [w.id, 'w' as src, 'e' as via]
+                 │       └─ LookupJoin
+                 │           ├─ LookupJoin
+                 │           │   ├─ TableAlias(p)
+                 │           │   │   └─ RecursiveTable(descendants)
+                 │           │   └─ Filter
+                 │           │       ├─ ((wd.type = 'parent-child') AND wd.depends_on_issue_id IS NULL)
+                 │           │       └─ TableAlias(wd)
+                 │           │           └─ IndexedTableAccess(wisp_dependencies)
+                 │           │               ├─ index: [wisp_dependencies.type,wisp_dependencies.depends_on_wisp_id]
+                 │           │               ├─ columns: [issue_id depends_on_issue_id depends_on_wisp_id type]
+                 │           │               └─ keys: 'parent-child', p.id
+                 │           └─ TableAlias(w)
+                 │               └─ IndexedTableAccess(wisps)
+                 │                   ├─ index: [wisps.id]
+                 │                   ├─ columns: [id]
+                 │                   └─ keys: wd.issue_id
+                 └─ Project
+                     ├─ columns: [w.id, 'w' as src, 'd' as via]
+                     └─ Filter
+                         ├─ (p.via = 'e')
+                         └─ Project
+                             ├─ columns: [p.id, p.src, p.via, w.id, w.content_hash, w.title, w.description, w.design, w.acceptance_criteria, w.notes, w.status, w.priority, w.issue_type, w.assignee, w.estimated_minutes, w.created_at, w.created_by, w.owner, w.updated_at, w.closed_at, w.closed_by_session, w.external_ref, w.spec_id, w.compaction_level, w.compacted_at, w.compacted_at_commit, w.original_size, w.sender, w.ephemeral, w.wisp_type, w.pinned, w.is_template, w.mol_type, w.work_type, w.source_system, w.metadata, w.source_repo, w.close_reason, w.event_kind, w.actor, w.target, w.payload, w.await_type, w.await_id, w.timeout_ns, w.waiters, w.hook_bead, w.role_bead, w.agent_state, w.last_activity, w.role_type, w.rig, w.due_at, w.defer_until, w.no_history, w.started_at, w.row_lock, w.storage_class, w.is_blocked, w.metadata_root_bead_id]
+                             └─ Filter
+                                 ├─ wisp_dependencies.issue_id IS NULL
+                                 └─ LeftOuterLookupJoin
+                                     ├─ (w.id = wisp_dependencies.issue_id)
+                                     ├─ InnerJoin
+                                     │   ├─ w.id LIKE concat(p.id,'.%')
+                                     │   ├─ TableAlias(p)
+                                     │   │   └─ RecursiveTable(descendants)
+                                     │   └─ TableAlias(w)
+                                     │       └─ Table
+                                     │           └─ name: wisps
+                                     └─ Project
+                                         ├─ columns: [wisp_dependencies.issue_id]
+                                         └─ Filter
+                                             ├─ (wisp_dependencies.type = 'parent-child')
+                                             └─ IndexedTableAccess(wisp_dependencies)
+                                                 ├─ index: [wisp_dependencies.type]
+                                                 └─ keys: 'parent-child'
+recursive-tree INCOMPLETE elapsed_ms=120005.953 error=descendants: query: context deadline exceeded
+old-row parent=tree-000 sha256=b93a08d8814a30b94c6d7e69685593c7b9e3a0ccf4132f1ab3b48627ca5605d2
+old-row parent=elsewhere sha256=528509abba16ac7885b1d943037b8d81d106448aa50a2e3971e7788f7b4a71dc
+CLI  median_ms=1207.196 max_ms=1303.980 sha256=4336107f0d974012953c2f257148f0735448bf8fc5bae9a8f063f09e1d575efb
+CLI --all --include-ephemeral --limit 0 median_ms=2264.316 max_ms=2330.764 sha256=2dfca43dddab195337ed2e78ff411cff9a95edcf23a86dc6d47ae238169561d8
+CLI --all --include-ephemeral --limit 2 --sort priority median_ms=2641.251 max_ms=2799.876 sha256=e55eba56efcd7d4587dc6eeaeced3731b6c1655819cdecd76d0b79430edbc7a9
+CLI --all --status open median_ms=610.680 max_ms=756.994 sha256=4336107f0d974012953c2f257148f0735448bf8fc5bae9a8f063f09e1d575efb
+CLI --all --parent tree-001 median_ms=1608.040 max_ms=1980.095 sha256=b8e879cc209515110b0fe25dfdda48e9e403f874f19439ea25c4ab72dcd41a26
+PASS 64 old-row target combinations x 7 parent values; dotted fallback and SQL binding parity
+PASS; owned fixture dropped on exit
