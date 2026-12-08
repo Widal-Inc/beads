@@ -272,7 +272,8 @@ This is useful for:
 - **CI/CD** — isolated task tracking without repo-level side effects
 - **Evaluation/testing** — ephemeral databases in `/tmp`; set `BEADS_DIR` before
   constructing test fixtures so their writes stay in the fixture. Automatic
-  worktree discovery respects temporary-directory and discovery ceilings.
+  Git worktree and Jujutsu workspace discovery respect temporary-directory
+  and discovery ceilings.
 
 ## 📝 Documentation
 

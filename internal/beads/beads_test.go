@@ -2466,6 +2466,57 @@ func TestWorktreeFallbackRespectsDiscoveryBoundary(t *testing.T) {
 	}
 }
 
+func TestJJFallbackRespectsDiscoveryBoundary(t *testing.T) {
+	root := t.TempDir()
+	primary := filepath.Join(root, "primary")
+	secondary := filepath.Join(root, "secondary")
+	tempRoot := filepath.Join(secondary, "temp")
+	fixture := filepath.Join(tempRoot, "fixture")
+	primaryBeads := filepath.Join(primary, ".beads")
+	for _, dir := range []string{filepath.Join(primary, ".jj", "repo"), filepath.Join(primaryBeads, "dolt"), filepath.Join(secondary, ".jj"), fixture} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(secondary, ".jj", "repo"), []byte(filepath.Join(primary, ".jj", "repo")+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(primaryBeads, "config.yaml"), []byte("issue-prefix: sentinel\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, key := range []string{"BEADS_DIR", "BEADS_DB", "BD_DB", "BEADS_CEILING_DIRECTORIES"} {
+		t.Setenv(key, "")
+	}
+	t.Chdir(fixture)
+	t.Cleanup(git.ResetCaches)
+	for _, boundary := range []string{"TMPDIR", "BEADS_CEILING_DIRECTORIES", "none"} {
+		t.Run(boundary, func(t *testing.T) {
+			if boundary != "none" {
+				t.Setenv(boundary, tempRoot)
+			}
+			if boundary == "TMPDIR" {
+				t.Setenv("TMP", tempRoot)
+				t.Setenv("TEMP", tempRoot)
+			}
+			git.ResetCaches()
+			wantBeads, wantDB := "", ""
+			if boundary == "none" {
+				wantBeads = utils.CanonicalizePath(primaryBeads)
+				wantDB = filepath.Join(wantBeads, "dolt")
+			}
+			if got := FindBeadsDirFrom(fixture); got != wantBeads {
+				t.Errorf("FindBeadsDirFrom() = %q, want %q", got, wantBeads)
+			}
+			if got := FindBeadsDir(); got != wantBeads {
+				t.Errorf("FindBeadsDir() = %q, want %q", got, wantBeads)
+			}
+			if got := FindDatabasePath(); got != wantDB {
+				t.Errorf("FindDatabasePath() = %q, want %q", got, wantDB)
+			}
+		})
+	}
+}
+
 func TestWorktreeFallbackBeadsDirForRepo(t *testing.T) {
 	t.Run("plain repo returns empty string", func(t *testing.T) {
 		repoDir := filepath.Join(t.TempDir(), "repo")

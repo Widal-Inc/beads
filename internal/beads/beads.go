@@ -820,6 +820,7 @@ func FindBeadsDir() string {
 	var isJJSecondary bool
 	if !isWt {
 		jjSecondaryRoot, isJJSecondary = git.JJSecondaryWorkspaceRoot()
+		isJJSecondary = isJJSecondary && discoveryCanReachRepoRoot(cwd, jjSecondaryRoot)
 	}
 	walkBoundary := gitRoot
 	if isWt {
@@ -1230,6 +1231,7 @@ func findDatabaseInTree() string {
 	var isJJSecondary bool
 	if !isWt {
 		jjSecondaryRoot, isJJSecondary = git.JJSecondaryWorkspaceRoot()
+		isJJSecondary = isJJSecondary && discoveryCanReachRepoRoot(dir, jjSecondaryRoot)
 	}
 
 	// Check cwd first — a rig subdirectory with its own .beads/ takes
