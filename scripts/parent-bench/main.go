@@ -82,6 +82,7 @@ func main() {
 	port := flag.Int("port", 0, "own disposable Dolt port, never 3307")
 	edges := flag.Int("edges", 5000, "historical parent edges per tier; probed tree stays fixed")
 	reps := flag.Int("reps", 3, "timed repetitions")
+	skipTree := flag.Bool("skip-history-tree", false, "skip a previously censored history tree probe when repeating CLI parity")
 	bd := flag.String("bd", "", "absolute canonical CLI path")
 	flag.StringVar(&outputPrefix, "output", "", "optional snapshot prefix under .scratch/ for complete ordered output parity")
 	flag.Parse()
@@ -216,7 +217,9 @@ func main() {
 		must(e)
 		return got
 	})
-	if *edges >= 50000 {
+	if *edges >= 50000 && *skipTree {
+		fmt.Println("recursive-tree NOT REPEATED: previously censored historical control")
+	} else if *edges >= 50000 {
 		// The historical control can be very expensive. Record a censored sample
 		// explicitly instead of treating a deadline as a completed measurement.
 		treeCtx, cancel := context.WithTimeout(ctx, 120*time.Second)
@@ -225,6 +228,7 @@ func main() {
 		cancel()
 		if e != nil {
 			run(db, "USE "+name)
+			run(db, "SET foreign_key_checks=0")
 		}
 		if e != nil {
 			fmt.Printf("recursive-tree INCOMPLETE elapsed_ms=%.3f error=%v\n", float64(time.Since(start).Microseconds())/1000, e)
@@ -276,6 +280,7 @@ func main() {
 		cancel()
 		if timedOut {
 			run(db, "USE "+name)
+			run(db, "SET foreign_key_checks=0")
 			fmt.Println("cycle INCOMPLETE:", cycleCtx.Err())
 			return
 		}
