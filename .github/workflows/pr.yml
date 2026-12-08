@@ -5,7 +5,7 @@ on:
     # release/** is here because release-prep and release-fix PRs are based on
     # the release branch, not on main. Without it they run almost no CI and the
     # first full signal is the tag build, where a failure burns the tag.
-    branches: [ main, 'release/**', 'hotfix/**' ]
+    branches: [ main, 'release/**', 'hotfix/**', 'baseline/her-551-v1.3.4' ]
   merge_group:
 
 concurrency:
@@ -20,11 +20,23 @@ jobs:
 
   build-artifacts:
     name: Build Artifacts
-    runs-on: ubuntu-latest
+    runs-on: ${{ github.repository == 'Widal-Inc/beads' && vars.CI_RUNNER || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v6
         with:
           fetch-depth: 0
+
+      - name: Set up Python for fork workflow checks
+        if: github.repository == 'Widal-Inc/beads'
+        uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: '3.14.10'
+
+      - name: Check fork release provenance and checksum gates
+        if: github.repository == 'Widal-Inc/beads'
+        run: |
+          python -m pip install PyYAML==6.0.3
+          python scripts/ci/test-fork-release.py
 
       - name: Set up Go
         id: setup-go
@@ -102,7 +114,7 @@ jobs:
   # `CI_GATE_REQUIRED`, and its env map.
   build-examples:
     name: Build example modules
-    runs-on: ubuntu-latest
+    runs-on: ${{ github.repository == 'Widal-Inc/beads' && vars.CI_RUNNER || 'ubuntu-latest' }}
     # No job-level timeout on purpose: a job-level timeout CANCELS the job,
     # and a cancelled advisory job is a red check run — blocking again by a
     # different door. Instead every step below carries its own
@@ -159,7 +171,7 @@ jobs:
   # regressions from re-entering the build (see engdocs/ICU-POLICY.md).
   check-build-tags:
     name: Check build-tag policy
-    runs-on: ubuntu-latest
+    runs-on: ${{ github.repository == 'Widal-Inc/beads' && vars.CI_RUNNER || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v6
       - run: ./scripts/check-build-tags.sh
@@ -174,7 +186,7 @@ jobs:
   # Node rather than allowing a missing platform implementation to recur.
   check-cmd-bd-puregeo-tests:
     name: Check pure-Go and js/wasm boundaries (CGO_ENABLED=0)
-    runs-on: ubuntu-latest
+    runs-on: ${{ github.repository == 'Widal-Inc/beads' && vars.CI_RUNNER || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v6
 
@@ -376,7 +388,7 @@ jobs:
   # Fast check to ensure all version files are in sync
   check-version-consistency:
     name: Check version consistency
-    runs-on: ubuntu-latest
+    runs-on: ${{ github.repository == 'Widal-Inc/beads' && vars.CI_RUNNER || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v6
 
@@ -390,7 +402,7 @@ jobs:
   # test even compiles. Details: scripts/check-migration-hygiene.sh.
   check-migration-hygiene:
     name: Check migration hygiene
-    runs-on: ubuntu-latest
+    runs-on: ${{ github.repository == 'Widal-Inc/beads' && vars.CI_RUNNER || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v6
         with:
@@ -404,7 +416,7 @@ jobs:
   # Check documentation references match actual CLI flags
   check-doc-flags:
     name: Check doc flags freshness
-    runs-on: ubuntu-latest
+    runs-on: ${{ github.repository == 'Widal-Inc/beads' && vars.CI_RUNNER || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v6
         with:
@@ -443,7 +455,7 @@ jobs:
 
   check-doc-freshness-platforms:
     name: Check doc freshness (${{ matrix.os }})
-    runs-on: ${{ matrix.os }}
+    runs-on: ${{ github.repository == 'Widal-Inc/beads' && matrix.os == 'ubuntu-latest' && vars.CI_RUNNER || matrix.os }}
     timeout-minutes: 10
     strategy:
       fail-fast: false
@@ -480,7 +492,7 @@ jobs:
 
   pr-preflight-platforms:
     name: PR preflight process (${{ matrix.os }})
-    runs-on: ${{ matrix.os }}
+    runs-on: ${{ github.repository == 'Widal-Inc/beads' && matrix.os == 'ubuntu-latest' && vars.CI_RUNNER || matrix.os }}
     timeout-minutes: 20
     strategy:
       fail-fast: false
@@ -523,7 +535,7 @@ jobs:
   # Fast check to catch accidental .beads/issues.jsonl changes from contributors
   check-no-beads-changes:
     name: Check for .beads changes
-    runs-on: ubuntu-latest
+    runs-on: ${{ github.repository == 'Widal-Inc/beads' && vars.CI_RUNNER || 'ubuntu-latest' }}
     if: github.event_name == 'pull_request'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v6
@@ -548,7 +560,7 @@ jobs:
 
   detect-package-gates:
     name: Detect package gates
-    runs-on: ubuntu-latest
+    runs-on: ${{ github.repository == 'Widal-Inc/beads' && vars.CI_RUNNER || 'ubuntu-latest' }}
     outputs:
       mcp_package: ${{ steps.detect.outputs.mcp_package }}
       npm_package: ${{ steps.detect.outputs.npm_package }}
@@ -569,7 +581,7 @@ jobs:
 
   package-mcp:
     name: Package Gate (MCP)
-    runs-on: ubuntu-latest
+    runs-on: ${{ github.repository == 'Widal-Inc/beads' && vars.CI_RUNNER || 'ubuntu-latest' }}
     needs: [detect-package-gates, build-artifacts]
     steps:
       - name: Check applicability
@@ -616,7 +628,7 @@ jobs:
 
   package-npm:
     name: Package Gate (npm)
-    runs-on: ubuntu-latest
+    runs-on: ${{ github.repository == 'Widal-Inc/beads' && vars.CI_RUNNER || 'ubuntu-latest' }}
     needs: [detect-package-gates, build-artifacts]
     steps:
       - name: Check applicability
@@ -660,7 +672,7 @@ jobs:
 
   pr-policy-wrapper:
     name: PR Policy (wrapper timing)
-    runs-on: ubuntu-latest
+    runs-on: ${{ github.repository == 'Widal-Inc/beads' && vars.CI_RUNNER || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v6
         with:
@@ -677,7 +689,7 @@ jobs:
 
   pr-core-wrapper:
     name: PR Core (wrapper timing)
-    runs-on: ubuntu-latest
+    runs-on: ${{ github.repository == 'Widal-Inc/beads' && vars.CI_RUNNER || 'ubuntu-latest' }}
     needs: build-artifacts
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v6
@@ -734,7 +746,7 @@ jobs:
 
   pr-lint-wrapper:
     name: PR Lint (wrapper timing)
-    runs-on: ubuntu-latest
+    runs-on: ${{ github.repository == 'Widal-Inc/beads' && vars.CI_RUNNER || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v6
         with:
@@ -767,7 +779,7 @@ jobs:
   # suite actually runs and surfaces failures here with a clear job name.
   test-domain-uow:
     name: Test (storage domain + uow)
-    runs-on: ubuntu-latest
+    runs-on: ${{ github.repository == 'Widal-Inc/beads' && vars.CI_RUNNER || 'ubuntu-latest' }}
     needs: build-artifacts
     # The race-enabled storage package has outgrown Go's implicit 10-minute
     # timeout. Keep both per-package deadlines inside one finite job budget.
@@ -932,7 +944,7 @@ jobs:
   # -list` partition — do not reintroduce a hand-written -run regex.
   contract-corpus:
     name: Contract corpus (golden + determinism + conformance)
-    runs-on: ubuntu-latest
+    runs-on: ${{ github.repository == 'Widal-Inc/beads' && vars.CI_RUNNER || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v6
 
@@ -970,7 +982,7 @@ jobs:
 
   fmt-check:
     name: Check formatting
-    runs-on: ubuntu-latest
+    runs-on: ${{ github.repository == 'Widal-Inc/beads' && vars.CI_RUNNER || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v6
 
@@ -996,7 +1008,7 @@ jobs:
   # the trade above.
   lint:
     name: Lint
-    runs-on: ubuntu-latest
+    runs-on: ${{ github.repository == 'Widal-Inc/beads' && vars.CI_RUNNER || 'ubuntu-latest' }}
     permissions:
       contents: read
       # only-new-issues reads the PR patch from the API.
@@ -1306,7 +1318,7 @@ jobs:
 
   ci-gate:
     name: CI Gate / Required
-    runs-on: ubuntu-latest
+    runs-on: ${{ github.repository == 'Widal-Inc/beads' && vars.CI_RUNNER || 'ubuntu-latest' }}
     needs:
       - build-artifacts
       - check-build-tags

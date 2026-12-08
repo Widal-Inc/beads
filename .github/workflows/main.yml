@@ -2,7 +2,7 @@ name: Main
 
 on:
   push:
-    branches: [ main ]
+    branches: [ main, 'baseline/her-551-v1.3.4' ]
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
@@ -15,7 +15,7 @@ env:
 jobs:
   detect-ci-tier:
     name: Detect CI tier
-    runs-on: ubuntu-latest
+    runs-on: ${{ github.repository == 'Widal-Inc/beads' && vars.CI_RUNNER || 'ubuntu-latest' }}
     outputs:
       full_embedded: ${{ steps.tier.outputs.full_embedded }}
       reason: ${{ steps.tier.outputs.reason }}
@@ -38,7 +38,7 @@ jobs:
   # duplicate-version and nondeterministic-SQL checks.
   check-migration-hygiene:
     name: Check migration hygiene
-    runs-on: ubuntu-latest
+    runs-on: ${{ github.repository == 'Widal-Inc/beads' && vars.CI_RUNNER || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v6
         with:
@@ -51,7 +51,7 @@ jobs:
 
   build-artifacts:
     name: Build Artifacts
-    runs-on: ubuntu-latest
+    runs-on: ${{ github.repository == 'Widal-Inc/beads' && vars.CI_RUNNER || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v6
         with:
@@ -135,7 +135,7 @@ jobs:
   # regressions from re-entering the build (see engdocs/ICU-POLICY.md).
   check-build-tags:
     name: Check build-tag policy
-    runs-on: ubuntu-latest
+    runs-on: ${{ github.repository == 'Widal-Inc/beads' && vars.CI_RUNNER || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v6
       - run: ./scripts/check-build-tags.sh
@@ -150,7 +150,7 @@ jobs:
   # regression that re-introduces cgo coupling fails fast.
   check-cmd-bd-puregeo-tests:
     name: Check cmd/bd pure-Go tests compile (CGO_ENABLED=0)
-    runs-on: ubuntu-latest
+    runs-on: ${{ github.repository == 'Widal-Inc/beads' && vars.CI_RUNNER || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v6
 
@@ -186,7 +186,7 @@ jobs:
   # Fast check to ensure all version files are in sync
   check-version-consistency:
     name: Check version consistency
-    runs-on: ubuntu-latest
+    runs-on: ${{ github.repository == 'Widal-Inc/beads' && vars.CI_RUNNER || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v6
 
@@ -199,7 +199,7 @@ jobs:
   # filenames so it is caught before any test even compiles.
   check-no-duplicate-migrations:
     name: Check no duplicate migration versions
-    runs-on: ubuntu-latest
+    runs-on: ${{ github.repository == 'Widal-Inc/beads' && vars.CI_RUNNER || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v6
 
@@ -223,7 +223,7 @@ jobs:
   # Check documentation references match actual CLI flags
   check-doc-flags:
     name: Check doc flags freshness
-    runs-on: ubuntu-latest
+    runs-on: ${{ github.repository == 'Widal-Inc/beads' && vars.CI_RUNNER || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v6
 
@@ -243,7 +243,7 @@ jobs:
 
   detect-package-gates:
     name: Detect package gates
-    runs-on: ubuntu-latest
+    runs-on: ${{ github.repository == 'Widal-Inc/beads' && vars.CI_RUNNER || 'ubuntu-latest' }}
     outputs:
       mcp_package: ${{ steps.detect.outputs.mcp_package }}
       npm_package: ${{ steps.detect.outputs.npm_package }}
@@ -264,7 +264,7 @@ jobs:
 
   package-mcp:
     name: Package Gate (MCP)
-    runs-on: ubuntu-latest
+    runs-on: ${{ github.repository == 'Widal-Inc/beads' && vars.CI_RUNNER || 'ubuntu-latest' }}
     needs: [detect-package-gates, build-artifacts]
     steps:
       - name: Check applicability
@@ -311,7 +311,7 @@ jobs:
 
   package-npm:
     name: Package Gate (npm)
-    runs-on: ubuntu-latest
+    runs-on: ${{ github.repository == 'Widal-Inc/beads' && vars.CI_RUNNER || 'ubuntu-latest' }}
     needs: [detect-package-gates, build-artifacts]
     steps:
       - name: Check applicability
@@ -355,7 +355,7 @@ jobs:
 
   pr-policy-wrapper:
     name: PR Policy (wrapper timing)
-    runs-on: ubuntu-latest
+    runs-on: ${{ github.repository == 'Widal-Inc/beads' && vars.CI_RUNNER || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v6
         with:
@@ -372,7 +372,7 @@ jobs:
 
   pr-core-wrapper:
     name: PR Core (wrapper timing)
-    runs-on: ubuntu-latest
+    runs-on: ${{ github.repository == 'Widal-Inc/beads' && vars.CI_RUNNER || 'ubuntu-latest' }}
     needs: build-artifacts
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v6
@@ -431,7 +431,7 @@ jobs:
 
   pr-lint-wrapper:
     name: PR Lint (wrapper timing)
-    runs-on: ubuntu-latest
+    runs-on: ${{ github.repository == 'Widal-Inc/beads' && vars.CI_RUNNER || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v6
 
@@ -454,7 +454,7 @@ jobs:
   test:
     name: Test (${{ matrix.os }})
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    runs-on: ${{ matrix.os }}
+    runs-on: ${{ github.repository == 'Widal-Inc/beads' && matrix.os == 'ubuntu-latest' && vars.CI_RUNNER || matrix.os }}
     needs: build-artifacts
     strategy:
       fail-fast: false
@@ -617,7 +617,7 @@ jobs:
   # suite actually runs and surfaces failures here with a clear job name.
   test-domain-uow:
     name: Test (storage domain + uow)
-    runs-on: ubuntu-latest
+    runs-on: ${{ github.repository == 'Widal-Inc/beads' && vars.CI_RUNNER || 'ubuntu-latest' }}
     needs: build-artifacts
     # The race-enabled storage package has outgrown Go's implicit 10-minute
     # timeout. Keep both per-package deadlines inside one finite job budget.
@@ -680,7 +680,7 @@ jobs:
   main-linux-integration-packages:
     name: Main Linux integration packages (${{ matrix.shard }}/6)
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    runs-on: ubuntu-latest
+    runs-on: ${{ github.repository == 'Widal-Inc/beads' && vars.CI_RUNNER || 'ubuntu-latest' }}
     needs: build-artifacts
     timeout-minutes: 30
     strategy:
@@ -764,7 +764,7 @@ jobs:
   main-linux-integration-cmd-bd:
     name: Main Linux integration cmd/bd (${{ matrix.shard }}/8)
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    runs-on: ubuntu-latest
+    runs-on: ${{ github.repository == 'Widal-Inc/beads' && vars.CI_RUNNER || 'ubuntu-latest' }}
     needs: build-artifacts
     timeout-minutes: 30
     strategy:
@@ -859,7 +859,7 @@ jobs:
   test-proxied-cmd:
     name: Test (proxied-server cmd ${{ matrix.shard }}/15)
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    runs-on: ubuntu-latest
+    runs-on: ${{ github.repository == 'Widal-Inc/beads' && vars.CI_RUNNER || 'ubuntu-latest' }}
     needs: build-artifacts
     timeout-minutes: 20
     strategy:
@@ -917,7 +917,7 @@ jobs:
     name: Build (Embedded Dolt)
     needs: detect-ci-tier
     if: needs.detect-ci-tier.outputs.full_embedded == 'true'
-    runs-on: ubuntu-latest
+    runs-on: ${{ github.repository == 'Widal-Inc/beads' && vars.CI_RUNNER || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v6
 
@@ -980,7 +980,7 @@ jobs:
     name: Test (Embedded Dolt Storage ${{ matrix.shard }}/${{ strategy.job-total }})
     needs: [detect-ci-tier, build-embedded]
     if: needs.detect-ci-tier.outputs.full_embedded == 'true'
-    runs-on: ubuntu-latest
+    runs-on: ${{ github.repository == 'Widal-Inc/beads' && vars.CI_RUNNER || 'ubuntu-latest' }}
     timeout-minutes: 15
     strategy:
       fail-fast: false
@@ -1018,7 +1018,7 @@ jobs:
     name: Test (Embedded Dolt Conformance - ${{ matrix.partition }})
     needs: [detect-ci-tier, build-embedded]
     if: needs.detect-ci-tier.outputs.full_embedded == 'true'
-    runs-on: ubuntu-latest
+    runs-on: ${{ github.repository == 'Widal-Inc/beads' && vars.CI_RUNNER || 'ubuntu-latest' }}
     timeout-minutes: 35
     strategy:
       fail-fast: false
@@ -1061,7 +1061,7 @@ jobs:
     name: Test (Embedded Dolt Cmd ${{ matrix.shard }}/${{ strategy.job-total }})
     needs: [detect-ci-tier, build-embedded]
     if: needs.detect-ci-tier.outputs.full_embedded == 'true'
-    runs-on: ubuntu-latest
+    runs-on: ${{ github.repository == 'Widal-Inc/beads' && vars.CI_RUNNER || 'ubuntu-latest' }}
     strategy:
       fail-fast: false
       matrix:
@@ -1157,7 +1157,7 @@ jobs:
 
   fmt-check:
     name: Check formatting
-    runs-on: ubuntu-latest
+    runs-on: ${{ github.repository == 'Widal-Inc/beads' && vars.CI_RUNNER || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v6
 
@@ -1175,7 +1175,7 @@ jobs:
   # issue anywhere in the tree surfaces.
   lint:
     name: Lint
-    runs-on: ubuntu-latest
+    runs-on: ${{ github.repository == 'Widal-Inc/beads' && vars.CI_RUNNER || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v6
 
@@ -1195,7 +1195,7 @@ jobs:
 
   test-nix:
     name: Test Nix Flake
-    runs-on: ubuntu-latest
+    runs-on: ${{ github.repository == 'Widal-Inc/beads' && vars.CI_RUNNER || 'ubuntu-latest' }}
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v6
