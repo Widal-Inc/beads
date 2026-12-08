@@ -324,8 +324,11 @@ select the release tag.
 
 The approved route for this public fork is standard GitHub-hosted runners.
 PR, PR Risk, Main and Release Linux jobs use the `CI_RUNNER` repository
-variable, currently `ubuntu-latest`. Leaving it unset also selects
-`ubuntu-latest`. Native Windows and macOS jobs keep their standard hosted
+variable, currently `ubuntu-24.04`. The explicit distribution pin avoids moving
+to a newer Ubuntu release before the pinned toolchain and system-library
+dependencies are validated there. Leaving the variable unset selects
+`ubuntu-latest`, so retain the explicit pin for this release line.
+Native Windows and macOS jobs keep their standard hosted
 runners; standard hosted compute in public repositories is
 [free](https://docs.github.com/en/actions/concepts/billing-and-usage).
 Larger paid runners are not part of this route.
