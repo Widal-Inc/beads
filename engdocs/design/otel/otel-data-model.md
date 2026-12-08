@@ -101,7 +101,14 @@ Emitted once per `bd` subcommand execution. Anchors all subsequent events for th
 
 ## 3. Storage Events
 
-Every `storage.DoltStorage` method AND every issueops role method is instrumented: the facade wave's role decorators in `internal/telemetry/` emit `storage.<Method>` and `storage.<Role>.<Method>` spans (e.g. `storage.IssueReader.Ready`, `storage.ReadyClaimer.ClaimNext`, `storage.Sweeper.Sweep`), all feeding the same `bd.storage.*` metrics with `db.operation` as the label. The tables below are representative examples, not an exhaustive enumeration.
+Core storage operations and the guarded issueops role methods are instrumented:
+decorators in `internal/telemetry/` emit `storage.<Method>` and
+`storage.<Role>.<Method>` spans (e.g. `storage.IssueReader.Ready`,
+`storage.ReadyClaimer.ClaimNext`, `storage.Sweeper.Sweep`), feeding the same
+`bd.storage.*` metrics with `db.operation` as the label. Capability methods
+such as version control and history pass through the storage wrapper; Dolt
+operations have their own `dolt.*` spans. The tables below are representative
+examples, followed by the instrumented operation inventory.
 
 ### `storage.CreateIssue`
 
@@ -180,7 +187,7 @@ are inventoried here rather than repeated.
 
 There are two families.
 
-**Direct storage operations** — `storage.<Method>`, one per storage method
+**Direct storage operations** — `storage.<Method>`, one per instrumented method
 (72 spans):
 
 ```
