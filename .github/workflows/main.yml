@@ -453,7 +453,10 @@ jobs:
   # Cross-platform test matrix (Linux/macOS only - Windows uses smoke tests)
   test:
     name: Test (${{ matrix.os }})
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    if: >-
+      github.event_name == 'push' && (github.ref == 'refs/heads/main'
+      || (github.repository == 'Widal-Inc/beads'
+      && github.ref == 'refs/heads/baseline/her-551-v1.3.4'))
     runs-on: ${{ github.repository == 'Widal-Inc/beads' && matrix.os == 'ubuntu-latest' && vars.CI_RUNNER || matrix.os }}
     needs: build-artifacts
     strategy:
@@ -679,7 +682,10 @@ jobs:
 
   main-linux-integration-packages:
     name: Main Linux integration packages (${{ matrix.shard }}/6)
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    if: >-
+      github.event_name == 'push' && (github.ref == 'refs/heads/main'
+      || (github.repository == 'Widal-Inc/beads'
+      && github.ref == 'refs/heads/baseline/her-551-v1.3.4'))
     runs-on: ${{ github.repository == 'Widal-Inc/beads' && vars.CI_RUNNER || 'ubuntu-latest' }}
     needs: build-artifacts
     timeout-minutes: 30
@@ -763,7 +769,10 @@ jobs:
 
   main-linux-integration-cmd-bd:
     name: Main Linux integration cmd/bd (${{ matrix.shard }}/8)
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    if: >-
+      github.event_name == 'push' && (github.ref == 'refs/heads/main'
+      || (github.repository == 'Widal-Inc/beads'
+      && github.ref == 'refs/heads/baseline/her-551-v1.3.4'))
     runs-on: ${{ github.repository == 'Widal-Inc/beads' && vars.CI_RUNNER || 'ubuntu-latest' }}
     needs: build-artifacts
     timeout-minutes: 30
@@ -858,7 +867,10 @@ jobs:
   # `TestProxiedServer<Subcommand>` naming convention for new entry points.
   test-proxied-cmd:
     name: Test (proxied-server cmd ${{ matrix.shard }}/15)
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    if: >-
+      github.event_name == 'push' && (github.ref == 'refs/heads/main'
+      || (github.repository == 'Widal-Inc/beads'
+      && github.ref == 'refs/heads/baseline/her-551-v1.3.4'))
     runs-on: ${{ github.repository == 'Widal-Inc/beads' && vars.CI_RUNNER || 'ubuntu-latest' }}
     needs: build-artifacts
     timeout-minutes: 20
@@ -1097,7 +1109,10 @@ jobs:
   # CGO is still required for gozstd (bundled C source) and the embedded dolt engine.
   test-windows:
     name: Test (Windows - smoke)
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    if: >-
+      github.event_name == 'push' && (github.ref == 'refs/heads/main'
+      || (github.repository == 'Widal-Inc/beads'
+      && github.ref == 'refs/heads/baseline/her-551-v1.3.4'))
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v6

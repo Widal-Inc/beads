@@ -333,6 +333,17 @@ nothing about access to organization runners. The Linux release runner needs
 an amd64 Ubuntu environment with passwordless sudo and apt, as used by the
 existing cross-compilation toolchain installation.
 
+Main's full Linux/macOS test matrix, Linux integration packages, cmd/bd
+integration shards, proxied cmd shards and Windows smoke tests also run on
+pushes to the fork baseline. Their main-branch behavior, native platforms,
+build dependencies and embedded-tier gates are preserved. Non-push events do
+not enter these five push-only families.
+
+Public PR execution and release publishing select the same Linux label.
+Before using this route, the repository owners must verify isolation between
+public PR code and publishing, or approve a different runner route. Workflow
+approval for external PRs alone does not establish runner isolation.
+
 Changing a branch workflow does not change the workflow stored in an existing
 tag. For the immutable `v1.3.4-widal.2` tag, the Release workflow has an explicit
 recovery option. After this workflow has been reviewed and merged into

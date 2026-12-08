@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
-"""Exercise Release's actual shell gates without publishing. Requires PyYAML."""
+"""Check fork workflow routing and release gates without publishing. Requires PyYAML."""
+import ast
 import hashlib
 import os
 from pathlib import Path
+import re
 import subprocess
 import tempfile
 import unittest
@@ -17,6 +19,74 @@ COMMIT = 'a660d1a7f8a794c0941bbc6e561fa4c2a04fb18b'
 
 def step(job, name):
     return next(s['run'] for s in WORKFLOW['jobs'][job]['steps'] if s.get('name') == name)
+
+
+def expression_value(expression, context):
+    """Evaluate only the string/boolean subset used by runner and push selectors.
+
+    Unknown contexts, calls and other syntax fail closed. These scenarios use
+    only strings and booleans, whose truthiness matches Actions.
+    """
+    expression = expression.removeprefix('${{').removesuffix('}}').strip()
+    expression = re.sub(r'\b(?:github|vars|matrix)\.[A-Za-z_]+',
+                        lambda match: repr(context[match.group()]), expression)
+    expression = expression.replace('&&', ' and ').replace('||', ' or ')
+    tree = ast.parse(expression, mode='eval')
+    allowed = (ast.Expression, ast.BoolOp, ast.And, ast.Or, ast.Compare,
+               ast.Eq, ast.NotEq, ast.Constant)
+    if any(not isinstance(node, allowed) for node in ast.walk(tree)):
+        raise ValueError(f'Unsupported workflow expression: {expression}')
+    return eval(compile(tree, '<workflow expression>', 'eval'), {'__builtins__': {}})
+
+
+class WorkflowRouting(unittest.TestCase):
+    def test_fork_variable_and_native_platform_routes(self):
+        for name in ('pr.yml', 'pr-risk.yml', 'main.yml', 'release.yml'):
+            workflow = yaml.safe_load((ROOT / '.github/workflows' / name).read_text())
+            for job_name, job in workflow['jobs'].items():
+                runner = job['runs-on']
+                matrix = job.get('strategy', {}).get('matrix', {})
+                platforms = matrix.get('os') or [x['os'] for x in matrix.get('include', [])
+                                                if 'os' in x]
+                if not platforms:
+                    platforms = [runner if not runner.startswith('${{') else 'ubuntu-latest']
+                for platform in platforms:
+                    for repository in ('Widal-Inc/beads', 'gastownhall/beads', 'example/beads'):
+                        for variable in ('', 'widal-ci', 'custom-build-pool'):
+                            with self.subTest(workflow=name, job=job_name, platform=platform,
+                                              repository=repository, variable=variable):
+                                context = {'github.repository': repository, 'vars.CI_RUNNER': variable,
+                                           'matrix.os': platform}
+                                actual = expression_value(runner, context) if runner.startswith('${{') else runner
+                                expected = (variable if repository == 'Widal-Inc/beads' and
+                                            platform == 'ubuntu-latest' and variable else platform)
+                                self.assertEqual(actual, expected)
+
+    def test_main_job_families_admit_only_main_and_fork_baseline_pushes(self):
+        workflow = yaml.safe_load((ROOT / '.github/workflows/main.yml').read_text())
+        # PyYAML's YAML 1.1 resolver reads the Actions "on" key as True.
+        self.assertEqual(workflow[True]['push']['branches'], ['main', 'baseline/her-551-v1.3.4'])
+        cases = (
+            ('Widal-Inc/beads', 'push', 'refs/heads/baseline/her-551-v1.3.4', True),
+            ('Widal-Inc/beads', 'push', 'refs/heads/main', True),
+            ('gastownhall/beads', 'push', 'refs/heads/main', True),
+            ('gastownhall/beads', 'push', 'refs/heads/baseline/her-551-v1.3.4', False),
+            ('Widal-Inc/beads', 'push', 'refs/heads/other', False),
+            ('Widal-Inc/beads', 'pull_request', 'refs/heads/baseline/her-551-v1.3.4', False),
+            ('Widal-Inc/beads', 'pull_request', 'refs/pull/7/merge', False),
+            ('Widal-Inc/beads', 'workflow_dispatch', 'refs/heads/baseline/her-551-v1.3.4', False),
+            ('Widal-Inc/beads', 'push', 'refs/tags/v1.3.4-widal.2', False),
+        )
+        for job_name in ('test', 'main-linux-integration-packages',
+                         'main-linux-integration-cmd-bd', 'test-proxied-cmd', 'test-windows'):
+            job = workflow['jobs'][job_name]
+            self.assertEqual(job.get('needs'), None if job_name == 'test-windows' else 'build-artifacts')
+            for repository, event, ref, expected in cases:
+                with self.subTest(job=job_name, repository=repository, event=event, ref=ref):
+                    self.assertEqual(expression_value(job['if'], {
+                        'github.repository': repository, 'github.event_name': event,
+                        'github.ref': ref,
+                    }), expected)
 
 
 class Provenance(unittest.TestCase):
