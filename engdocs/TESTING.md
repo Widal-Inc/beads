@@ -68,7 +68,16 @@ intentionally have different contracts in some cases.
 
 ### Test Environment and Readiness
 
-The runner isolates `HOME`, Git configuration, and Dolt state. By default its
+The runner isolates `HOME`, Git configuration, and Dolt state. Its temporary
+directories live in a private root under `/tmp`, independently of an
+inherited `TMPDIR`. Git and beads discovery stop at that root. The worktree
+fallback also obeys the temporary-directory and beads discovery ceilings, so
+a fixture nested under a linked checkout cannot adopt its main checkout's
+store across those boundaries. Fixtures that write workspace files must bind
+`BEADS_DIR` before constructing their filesystem repository, including tests
+of a missing `.beads` directory.
+
+By default the runner's
 test environment adds `dolt` to `BEADS_TEST_SKIP`; set
 `BEADS_TEST_ENV_RUN_DOLT=1` only when deliberately exercising the Dolt path
 and its prerequisites are available. Do not make ordinary tests depend on a

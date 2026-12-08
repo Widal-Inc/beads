@@ -15,7 +15,9 @@ beads_test_env_enter() {
     fi
 
     local root
-    root="$(mktemp -d "${TMPDIR:-/tmp}/beads-test-env-XXXXXX")"
+    # Do not inherit a TMPDIR inside a linked worktree: uninitialized test
+    # fixtures there can discover the checkout's shared .beads through Git.
+    root="$(mktemp -d /tmp/beads-test-env-XXXXXX)"
     export BEADS_TEST_ENV_ROOT="$root"
     export BEADS_TEST_ENV_ACTIVE=1
 
@@ -34,7 +36,7 @@ beads_test_env_enter() {
         fi
     fi
 
-    mkdir -p "$root/home" "$root/xdg-config" "$root/dolt-root"
+    mkdir -p "$root/home" "$root/xdg-config" "$root/dolt-root" "$root/tmp"
     : >"$root/gitconfig"
 
     export HOME="$root/home"
@@ -44,6 +46,12 @@ beads_test_env_enter() {
     export GIT_CONFIG_NOSYSTEM=1
     export GIT_CONFIG_GLOBAL="$root/gitconfig"
     export BEADS_TEST_IGNORE_REPO_CONFIG=1
+    export TMPDIR="$root/tmp"
+    export TMP="$root/tmp"
+    export TEMP="$root/tmp"
+    export BEADS_CEILING_DIRECTORIES="$root"
+    export GIT_CEILING_DIRECTORIES="$root"
+    export BD_MIGRATION_FREEZE_FILE="$root/no-freeze-marker"
     if [[ "${BEADS_TEST_ENV_RUN_DOLT:-0}" != "1" ]]; then
         beads_test_env_add_skip "dolt"
     fi

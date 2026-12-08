@@ -268,3 +268,29 @@ func nativeExecutableSuffix() string {
 func portableTestScriptPath(path string) string {
 	return filepath.ToSlash(filepath.Clean(path))
 }
+
+// The runner must isolate discovery even when the caller's TMPDIR is in Git.
+func TestTestRunnerIsolatesTempDiscovery(t *testing.T) {
+	inherited := t.TempDir()
+	cmd := exec.Command("bash", "-c", `set -e; source "$1"; beads_test_env_enter; printf '%s\n' "$BEADS_TEST_ENV_ROOT" "$TMPDIR" "$BEADS_CEILING_DIRECTORIES" "$GIT_CEILING_DIRECTORIES" "$TMP" "$TEMP"`, "probe", filepath.Join(sourceRepoRoot(t), "scripts/ci/lib/test-env.sh"))
+	for _, entry := range os.Environ() {
+		key, _, _ := strings.Cut(entry, "=")
+		switch key {
+		case "BEADS_TEST_ENV_ACTIVE", "BEADS_TEST_ENV_DISABLE", "BEADS_CI_TEST_ENV_SH_LOADED", "BEADS_TEST_ENV_KEEP":
+			continue
+		}
+		cmd.Env = append(cmd.Env, entry)
+	}
+	cmd.Env = append(cmd.Env, "TMPDIR="+inherited, "TMP="+inherited, "TEMP="+inherited, "BEADS_CEILING_DIRECTORIES="+inherited, "GIT_CEILING_DIRECTORIES="+inherited)
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("runner environment: %v\n%s", err, out)
+	}
+	lines := strings.Split(strings.TrimSpace(string(out)), "\n")
+	if len(lines) != 6 || filepath.Dir(lines[0]) == inherited || lines[1] != filepath.Join(lines[0], "tmp") || lines[2] != lines[0] || lines[3] != lines[0] || lines[4] != lines[1] || lines[5] != lines[1] {
+		t.Fatalf("runner retained ambient discovery: %q", out)
+	}
+	if _, err := os.Stat(lines[0]); !os.IsNotExist(err) {
+		t.Fatalf("runner temporary root was not cleaned: %v", err)
+	}
+}

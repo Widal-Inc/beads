@@ -47,7 +47,7 @@ func TestResolveBeadsDirForRepo_CachesFallbackResult(t *testing.T) {
 	gitScript := strings.Join([]string{
 		"#!/bin/sh",
 		"printf 'called\n' >> \"$FAKE_GIT_LOG\"",
-		"printf '%s\\n%s\\n' \"$FAKE_GIT_DIR\" \"$FAKE_GIT_COMMON_DIR\"",
+		"printf '%s\\n%s\\n%s\\n' \"$FAKE_GIT_DIR\" \"$FAKE_GIT_COMMON_DIR\" \"$FAKE_GIT_TOPLEVEL\"",
 		"",
 	}, "\n")
 	if err := os.WriteFile(gitScriptPath, []byte(gitScript), 0o750); err != nil {
@@ -58,6 +58,7 @@ func TestResolveBeadsDirForRepo_CachesFallbackResult(t *testing.T) {
 	t.Setenv("FAKE_GIT_LOG", gitLogPath)
 	t.Setenv("FAKE_GIT_DIR", filepath.Join(bareDir, "worktrees", "feature"))
 	t.Setenv("FAKE_GIT_COMMON_DIR", bareDir)
+	t.Setenv("FAKE_GIT_TOPLEVEL", repoPath)
 
 	first := ResolveBeadsDirForRepo(repoPath)
 	if first != utils.CanonicalizePath(bareBeadsDir) {

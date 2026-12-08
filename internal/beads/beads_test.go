@@ -2380,6 +2380,143 @@ func TestResolveBeadsDirForRepo(t *testing.T) {
 	})
 }
 
+func TestDiscoveryWalkBoundaries(t *testing.T) {
+	root := t.TempDir()
+	t.Setenv("TMPDIR", root)
+	t.Setenv("TMP", root)
+	t.Setenv("TEMP", root)
+	t.Setenv("BEADS_CEILING_DIRECTORIES", "")
+	for _, tt := range []struct {
+		name, start, dir string
+		want             bool
+	}{
+		{"missing fixture stays discoverable", filepath.Join(root, "fixture", "missing"), filepath.Join(root, "fixture"), true},
+		{"nested fixture excludes temp root", filepath.Join(root, "fixture"), root, false},
+		{"starting at temp root permits local store", root, root, true},
+		{"starting at temp root excludes parent", root, filepath.Dir(root), false},
+		{"sibling prefix is outside boundary", root + "-sibling", filepath.Dir(root), true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := discoveryCanVisit(tt.start, tt.dir); got != tt.want {
+				t.Fatalf("discoveryCanVisit(%q, %q) = %v, want %v", tt.start, tt.dir, got, tt.want)
+			}
+		})
+	}
+}
+
+func TestWorktreeFallbackRespectsDiscoveryBoundary(t *testing.T) {
+	mainDir, worktree := setupRegularWorktreeRepo(t)
+	mainBeads := filepath.Join(mainDir, ".beads")
+	if err := os.MkdirAll(mainBeads, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(mainBeads, "config.yaml"), []byte("issue-prefix: sentinel\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(mainBeads, "dolt"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	localBeads := filepath.Join(worktree, ".beads")
+	if err := os.Mkdir(localBeads, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(localBeads, "redirect"), []byte(mainBeads), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	root := filepath.Join(worktree, "tmp")
+	fixture := filepath.Join(root, "fixture")
+	if err := os.MkdirAll(fixture, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("BEADS_DIR", "")
+	t.Setenv("BEADS_DB", "")
+	t.Setenv("BD_DB", "")
+	t.Chdir(fixture)
+	t.Cleanup(git.ResetCaches)
+	for _, boundary := range []string{"TMPDIR", "BEADS_CEILING_DIRECTORIES"} {
+		t.Run(boundary, func(t *testing.T) {
+			t.Setenv(boundary, root)
+			if boundary == "TMPDIR" {
+				t.Setenv("TMP", root)
+				t.Setenv("TEMP", root)
+			}
+			git.ResetCaches()
+			if got := GetWorktreeFallbackBeadsDir(); got != "" {
+				t.Fatalf("cached fallback escaped %s: %s", boundary, got)
+			}
+			if got := ResolveBeadsDirForRepo(fixture); got != filepath.Join(utils.CanonicalizePath(fixture), ".beads") {
+				t.Fatalf("explicit fallback escaped %s: %s", boundary, got)
+			}
+			if got := FindBeadsDirFrom(fixture); got != "" {
+				t.Fatalf("discovery escaped %s: %s", boundary, got)
+			}
+			if got := FindBeadsDir(); got != "" {
+				t.Fatalf("cached discovery escaped %s: %s", boundary, got)
+			}
+			if got := FindDatabasePath(); got != "" {
+				t.Fatalf("database discovery escaped %s: %s", boundary, got)
+			}
+		})
+	}
+	// Normal linked-worktree use outside a nested boundary still shares state.
+	t.Chdir(worktree)
+	git.ResetCaches()
+	if got := GetWorktreeFallbackBeadsDir(); got != utils.CanonicalizePath(mainBeads) {
+		t.Fatalf("normal worktree fallback = %s, want %s", got, mainBeads)
+	}
+}
+
+func TestJJFallbackRespectsDiscoveryBoundary(t *testing.T) {
+	root := t.TempDir()
+	primary := filepath.Join(root, "primary")
+	secondary := filepath.Join(root, "secondary")
+	tempRoot := filepath.Join(secondary, "temp")
+	fixture := filepath.Join(tempRoot, "fixture")
+	primaryBeads := filepath.Join(primary, ".beads")
+	for _, dir := range []string{filepath.Join(primary, ".jj", "repo"), filepath.Join(primaryBeads, "dolt"), filepath.Join(secondary, ".jj"), fixture} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(secondary, ".jj", "repo"), []byte(filepath.Join(primary, ".jj", "repo")+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(primaryBeads, "config.yaml"), []byte("issue-prefix: sentinel\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, key := range []string{"BEADS_DIR", "BEADS_DB", "BD_DB", "BEADS_CEILING_DIRECTORIES"} {
+		t.Setenv(key, "")
+	}
+	t.Chdir(fixture)
+	t.Cleanup(git.ResetCaches)
+	for _, boundary := range []string{"TMPDIR", "BEADS_CEILING_DIRECTORIES", "none"} {
+		t.Run(boundary, func(t *testing.T) {
+			if boundary != "none" {
+				t.Setenv(boundary, tempRoot)
+			}
+			if boundary == "TMPDIR" {
+				t.Setenv("TMP", tempRoot)
+				t.Setenv("TEMP", tempRoot)
+			}
+			git.ResetCaches()
+			wantBeads, wantDB := "", ""
+			if boundary == "none" {
+				wantBeads = utils.CanonicalizePath(primaryBeads)
+				wantDB = filepath.Join(wantBeads, "dolt")
+			}
+			if got := FindBeadsDirFrom(fixture); got != wantBeads {
+				t.Errorf("FindBeadsDirFrom() = %q, want %q", got, wantBeads)
+			}
+			if got := FindBeadsDir(); got != wantBeads {
+				t.Errorf("FindBeadsDir() = %q, want %q", got, wantBeads)
+			}
+			if got := FindDatabasePath(); got != wantDB {
+				t.Errorf("FindDatabasePath() = %q, want %q", got, wantDB)
+			}
+		})
+	}
+}
+
 func TestWorktreeFallbackBeadsDirForRepo(t *testing.T) {
 	t.Run("plain repo returns empty string", func(t *testing.T) {
 		repoDir := filepath.Join(t.TempDir(), "repo")
