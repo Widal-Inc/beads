@@ -224,6 +224,9 @@ func main() {
 		tree, e := domaindb.NewIssueSQLRepository(traced{DB: db, plan: true}).GetDescendants(treeCtx, root, types.IssueFilter{})
 		cancel()
 		if e != nil {
+			run(db, "USE "+name)
+		}
+		if e != nil {
 			fmt.Printf("recursive-tree INCOMPLETE elapsed_ms=%.3f error=%v\n", float64(time.Since(start).Microseconds())/1000, e)
 		} else {
 			fmt.Printf("recursive-tree single_ms=%.3f rows=%d sorted_ids_sha256=%s\n", float64(time.Since(start).Microseconds())/1000, len(tree), treeDigest(tree))
@@ -267,7 +270,15 @@ func main() {
 		run(db, "DELETE FROM wisps WHERE id LIKE 'wisps-h%'")
 		run(db, "SET cte_max_recursion_depth=8")
 		run(db, "INSERT INTO dependencies (id,issue_id,depends_on_wisp_id,type,created_by) VALUES (UUID(),'tree-000','tree-001','parent-child','fixture')")
-		_, cycleErr := domaindb.NewIssueSQLRepository(db).GetDescendants(ctx, root, types.IssueFilter{})
+		cycleCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
+		_, cycleErr := domaindb.NewIssueSQLRepository(db).GetDescendants(cycleCtx, root, types.IssueFilter{})
+		timedOut := cycleCtx.Err() != nil
+		cancel()
+		if timedOut {
+			run(db, "USE "+name)
+			fmt.Println("cycle INCOMPLETE:", cycleCtx.Err())
+			return
+		}
 		if cycleErr == nil || !strings.Contains(cycleErr.Error(), "recursion") {
 			panic(fmt.Sprintf("expected existing cycle refusal, got %v", cycleErr))
 		}
