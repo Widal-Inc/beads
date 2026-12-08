@@ -99,8 +99,9 @@ repetitions. The small recursive tree uses its plan/result probe, one warm-up,
 and one timed sample. To bound the expensive historical control, the 50,000-edge
 recursive probe uses one sample including EXPLAIN and a 120-second deadline;
 any timeout is explicitly reported as incomplete, never as a completed latency
-or a parity pass. Small-fixture filtered-tree and cycle probes cover semantics
-without repeating those expensive historical queries. These are shared-host
+or a parity pass. Small-fixture filtered-tree probes cover traversal semantics. Cycle probes
+have a separate 15-second bound after removing unrelated history; a deadline
+is reported as incomplete and is not a recursion-error parity pass. These are shared-host
 measurements, not a statistical latency bound.
 
 The harness also compares the exact old direct-filter expression against all
@@ -121,3 +122,96 @@ invokes the branch's Go test wrapper) is run. Added Go tests and the Go benchmar
 are therefore unrun in this session; affected-package vet type-checks them.
 Standalone Dolt SQL and canonical CLI probes are separate end-to-end evidence.
 No full-suite pass, merge, deployment, or release is claimed.
+
+## Recorded small fixture
+
+Production query source: `5eff971b13df44fe8192780b782a66342778339b`.
+The bounded probe repairs are `21ad17911dd5b948da56886acd4519f0b6447469` and
+`6d30f5d960480904b6820f1f2f207efe3a27e554`; they change neither production
+SQL nor the completed timing samples.
+
+All 13 complete ordered JSON snapshots match: two raw tier filters, four
+classic/repository counts variants, the wisp plane, a tree-membership digest,
+and five real CLI variants (default, mixed tiers, priority-sorted limit two,
+status filter, another parent). Both tree walks return 124 unique IDs with
+hash `55e975f6ee04169388dfe39e4f4b9e65ea94913fbaa6cadf9cfcb353433fe76b`.
+Their filtered walks also match, including the six rows reachable with wisps
+suppressed. Both direct-filter reference grids pass 64 × 7 comparisons.
+
+Times are milliseconds. The recursive entry is one warmed sample; other
+entries are medians of three timed calls. Changes within these noisy samples
+are not proof of an improvement for every mode.
+
+| Operation | Before | Indexed targets |
+|---|---:|---:|
+| Issue filter | 86.447 | 77.098 |
+| Wisp filter | 101.893 | 81.711 |
+| Classic counts, mixed tiers | 565.620 | 493.160 |
+| Repository counts, mixed tiers | 318.073 | 242.183 |
+| Classic counts, durable only | 251.761 | 291.979 |
+| Repository counts, durable only | 303.267 | 243.658 |
+| Wisp plane | 216.610 | 187.021 |
+| Recursive tree | 50376.092 | 20475.707 |
+| CLI default parent JSON | 894.757 | 795.735 |
+| CLI mixed tiers, unlimited | 1007.476 | 1170.724 |
+| CLI mixed tiers, sorted limit 2 | 1310.123 | 894.385 |
+
+The recursive sample improves substantially with indexable edge joins, while
+some complete CLI/counts modes are unchanged or slower in this sample. The
+unchanged fallback and hydration work still scale with unrelated history.
+
+The original control's final cycle query was cancelled after 612 seconds on
+its owned server connection, after all measurements and parity snapshots had
+completed. That aborted run is **not** a whole-harness pass. A separate small
+control and the indexed small fixture each hit the final cycle probe's
+15-second bound after removing unrelated history. The existing `UNION ALL`
+cycle policy is unchanged, but runtime recursion-limit-error parity remains
+unverified. The regression tests were type-checked, not executed.
+
+Exact plans and raw outcomes: [control](parent-traversal-before-5k.txt),
+[indexed targets](parent-traversal-after-5k.txt).
+
+## Tenfold historical edges
+
+The larger fixture has 50,000 unrelated closed-history edges per tier with
+the active graph unchanged. All 12 available complete ordered JSON snapshots
+match, including the five actual CLI variants. Both recursive tree probes
+hit their 120-second deadlines, so historical tree result parity and completed
+latency are **not** established. Their full plans still show the intended
+indexed edge members on the changed source.
+
+| Operation | Before | Indexed targets |
+|---|---:|---:|
+| Issue filter | 851.140 | 1285.417 |
+| Wisp filter | 932.088 | 874.285 |
+| Classic counts, mixed tiers | 5249.496 | 6950.345 |
+| Repository counts, mixed tiers | 2158.126 | 2085.824 |
+| Classic counts, durable only | 2585.600 | 2747.582 |
+| Repository counts, durable only | 4033.508 | 3013.198 |
+| Wisp plane | 2048.918 | 2034.991 |
+| CLI default parent JSON | 797.918 | 1207.196 |
+| CLI mixed tiers, unlimited | 2852.488 | 2264.316 |
+| CLI mixed tiers, sorted limit 2 | 2678.564 | 2641.251 |
+
+These results demonstrate the index plan and unchanged outputs, but do not
+establish a general JSON listing speedup. Some modes are slower. Remaining
+fallback, counts and hydration costs need separate profiling before projecting
+live throughput. No release or deployment is authorized by these measurements.
+
+The first control completed its SQL/storage measurements and censored tree,
+then its connection replacement lost the fixture's disabled FK setting and
+stopped at the historical-row insert. The probe repair restores that session
+setting. Its subsequent control repeat skips the already censored tree and
+completes the CLI/reference comparisons. SQL timings above use the first
+control; CLI timings use that repeat, so their cache/probe ordering differs.
+The indexed run completes those comparisons after its own censored tree.
+Only the owned disposable server was changed; no production settings or
+schema migrations were modified.
+
+Exact plans and raw outcomes: [first control](parent-traversal-before-50k.txt),
+[indexed targets](parent-traversal-after-50k.txt),
+[control repeat](parent-traversal-control-50k-repeat.txt).
+[Complete snapshot comparison](parent-traversal-parity.txt) and
+[validation commands, binary hashes and gaps](parent-traversal-validation.txt)
+provide the audit trail. No full-suite, cycle-error or completed historical-tree
+parity pass is claimed.
