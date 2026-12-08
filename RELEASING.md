@@ -322,16 +322,21 @@ select the release tag.
 
 ### Fork runner routing and immutable-tag recovery
 
-The fork's PR, PR Risk, Main and Release Linux jobs follow the factory's
-`CI_RUNNER` repository variable, currently `widal-ci`. Clearing it restores
-standard hosted Linux runners. Native Windows and macOS jobs keep their
-standard hosted runners: this fork is public, where standard hosted compute
-is [free](https://docs.github.com/en/actions/concepts/billing-and-usage).
-Do not point fork builds at the privileged `widal-release` runner. The runner
-group must allow this repository; an empty repository-local runner list says
-nothing about access to organization runners. The Linux release runner needs
-an amd64 Ubuntu environment with passwordless sudo and apt, as used by the
-existing cross-compilation toolchain installation.
+The approved route for this public fork is standard GitHub-hosted runners.
+PR, PR Risk, Main and Release Linux jobs use the `CI_RUNNER` repository
+variable, currently `ubuntu-latest`. Leaving it unset also selects
+`ubuntu-latest`. Native Windows and macOS jobs keep their standard hosted
+runners; standard hosted compute in public repositories is
+[free](https://docs.github.com/en/actions/concepts/billing-and-usage).
+Larger paid runners are not part of this route.
+
+A custom Linux pool remains an explicit opt-in through `CI_RUNNER`, scoped to
+this fork. Other repositories and native Windows/macOS matrix entries keep
+their defaults. Before opting into a self-hosted pool, its owners must verify
+isolation between public PR code and publishing. Do not point fork builds at
+the privileged `widal-release` runner. The Linux release runner needs an amd64
+Ubuntu environment with passwordless sudo and apt, as used by the existing
+cross-compilation toolchain installation.
 
 Main's full Linux/macOS test matrix, Linux integration packages, cmd/bd
 integration shards, proxied cmd shards and Windows smoke tests also run on
@@ -339,10 +344,13 @@ pushes to the fork baseline. Their main-branch behavior, native platforms,
 build dependencies and embedded-tier gates are preserved. Non-push events do
 not enter these five push-only families.
 
-Public PR execution and release publishing select the same Linux label.
-Before using this route, the repository owners must verify isolation between
-public PR code and publishing, or approve a different runner route. Workflow
-approval for external PRs alone does not establish runner isolation.
+Changing `CI_RUNNER` does not revoke an existing organization runner-group
+grant. Owners must remove and verify obsolete shared self-hosted access before
+merging or publishing through this fork. An empty repository-local runner list
+does not establish that organization access was removed; record any missing
+organization permissions that prevent verification. The hosted route still
+requires fresh review and green required CI checks. External PR approval and
+the release recovery option remain explicit gates.
 
 Changing a branch workflow does not change the workflow stored in an existing
 tag. For the immutable `v1.3.4-widal.2` tag, the Release workflow has an explicit

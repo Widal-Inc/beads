@@ -52,7 +52,7 @@ class WorkflowRouting(unittest.TestCase):
                     platforms = [runner if not runner.startswith('${{') else 'ubuntu-latest']
                 for platform in platforms:
                     for repository in ('Widal-Inc/beads', 'gastownhall/beads', 'example/beads'):
-                        for variable in ('', 'widal-ci', 'custom-build-pool'):
+                        for variable in ('', 'ubuntu-latest', 'widal-ci', 'custom-build-pool'):
                             with self.subTest(workflow=name, job=job_name, platform=platform,
                                               repository=repository, variable=variable):
                                 context = {'github.repository': repository, 'vars.CI_RUNNER': variable,
