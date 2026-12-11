@@ -1,15 +1,20 @@
 # OpenTelemetry Data Model
 
-Last reviewed: 2026-08-07
+Last reviewed: 2026-12-08
 
-Freshness source: `internal/telemetry/`, `internal/storage/dolt/store.go`,
+Freshness source: `internal/telemetry/`, `cmd/bd/command_telemetry.go`,
+`internal/storage/dolt/store.go`, `internal/storage/dolt/transaction.go`,
 `internal/compact/haiku.go`, `cmd/bd/find_duplicates.go`, and hook execution
 code under `internal/hooks/`.
 
-Complete schema of all telemetry events emitted by Beads. Each event consists of:
+Reference for Beads' instrumented spans and metrics. The signals are separate:
 
 1. **Span** (→ stdout/console only, when `OTEL_TRACES_EXPORTER=console`; the legacy `BD_OTEL_STDOUT=true` translates to that — no remote/OTLP trace backend is wired) with full structured attributes
-2. **Metric counter/histogram** (→ any OTLP v1.x+ backend, defaults to VictoriaMetrics) for aggregation
+2. **Metrics** (counters, histograms and gauges) aggregate operations. Export requires a configured OTLP metrics endpoint or the console selector; no remote destination is installed merely by enabling telemetry. VictoriaMetrics is one supported OTLP receiver.
+
+Not every span has a matching metric: hooks and duplicate detection are
+span-only. The tables below distinguish registered instruments from those
+whose values are actually recorded.
 
 Telemetry is hard opt-in: nothing is emitted unless `BD_OTEL_ENABLED=true` is set (a legacy `BD_OTEL_*` variable also activates it); standard `OTEL_*` variables on their own do not.
 
@@ -55,12 +60,16 @@ OTel SDK names use **dot notation** internally. Prometheus-compatible backends (
 
 ### 1.1 Instance
 
-The outermost grouping. Derived at command startup time from the machine hostname and the working directory.
+The OTel resource identifies the process. It combines service defaults, host
+and process detectors, then environment-provided resource attributes. The
+working directory is not an instance identifier supplied by this setup.
 
 | Attribute | Type | Description |
 |---|---|---|
-| `host` | string | System hostname |
-| `os` | string | System OS information |
+| `host.name` | string | Host detector's hostname |
+| `service.name` | string | `bd` by default; configurable through `OTEL_SERVICE_NAME` |
+| `service.version` | string | Version passed at telemetry initialization |
+| `process.*` | mixed | Process detector attributes |
 
 ### 1.2 Command
 
@@ -70,7 +79,7 @@ Each `bd` command execution generates a span with full context.
 |---|---|---|
 | `bd.command` | string | Subcommand name (`create`, `list`, `show`, etc.) |
 | `bd.version` | string | Current bd version string |
-| `bd.args` | string | Full argument list |
+| `bd.args` | string | Arguments with secret-flag values and DSN userinfo scrubbed |
 | `bd.actor` | string | Actor identity — set after actor resolution (may lag span start) |
 
 ---
@@ -92,7 +101,14 @@ Emitted once per `bd` subcommand execution. Anchors all subsequent events for th
 
 ## 3. Storage Events
 
-Every `storage.DoltStorage` method AND every issueops role method is instrumented: the facade wave's role decorators in `internal/telemetry/` emit `storage.<Method>` and `storage.<Role>.<Method>` spans (e.g. `storage.IssueReader.Ready`, `storage.ReadyClaimer.ClaimNext`, `storage.Sweeper.Sweep`), all feeding the same `bd.storage.*` metrics with `db.operation` as the label. The tables below are representative examples, not an exhaustive enumeration.
+Core storage operations and the guarded issueops role methods are instrumented:
+decorators in `internal/telemetry/` emit `storage.<Method>` and
+`storage.<Role>.<Method>` spans (e.g. `storage.IssueReader.Ready`,
+`storage.ReadyClaimer.ClaimNext`, `storage.Sweeper.Sweep`), feeding the same
+`bd.storage.*` metrics with `db.operation` as the label. Capability methods
+such as version control and history pass through the storage wrapper; Dolt
+operations have their own `dolt.*` spans. The tables below are representative
+examples, followed by the instrumented operation inventory.
 
 ### `storage.CreateIssue`
 
@@ -171,7 +187,7 @@ are inventoried here rather than repeated.
 
 There are two families.
 
-**Direct storage operations** — `storage.<Method>`, one per storage method
+**Direct storage operations** — `storage.<Method>`, one per instrumented method
 (72 spans):
 
 ```
@@ -196,18 +212,19 @@ UpdateIssue UpdateIssueChecked UpdateIssueType
 
 **Issueops role operations** — `storage.<Role>.<Method>`, emitted when a caller
 goes through the guarded issueops surface instead of calling storage directly
-(39 spans):
+(43 spans):
 
 ```
-BatchCloser.CloseBatch BatchCreator.CreateBatch
+BatchApplier.ApplyBatch BatchCloser.CloseBatch BatchCreator.CreateBatch
 BlockingAnnotator.AnnotateBlocking Bootstrapper.Bootstrap Commenter.AddComment
 Counter.Count Counter.CountByGroup CycleDetector.DetectCycles Deleter.Delete
 DependencyEditor.AddDependencies DependencyEditor.RemoveDependency
-EdgeReader.ReadEdges InitVerifier.VerifyIdentity IssueClaimer.Claim
+EdgeReader.ReadEdges GraphCounter.CountEdges InitVerifier.VerifyIdentity IssueClaimer.Claim
 IssueOperations.Close IssueOperations.Create IssueOperations.Reopen
 IssueOperations.Update IssueReader.Get IssueReader.List IssueReader.Ready
 IssueRelations.Related Memories.Forget Memories.List Memories.Recall
-Memories.Remember Querier.Query ReadyClaimer.ClaimNext ReadyCounter.CountReady
+Memories.Remember MetadataCAS.CompareAndSetKey Querier.Query
+ReadyClaimer.ClaimNext ReadyCounter.CountReady Releaser.Release
 StatsReporter.AssigneeStats StatsReporter.Stats Sweeper.Sweep
 TreeWalker.WalkTree VersionReconciler.ReconcileVersion
 VersionReconciler.RecordedVersion WorkspaceConfig.GetSetting
@@ -236,7 +253,7 @@ Emitted for each SQL read query via `queryContext()`.
 | Attribute | Type | Description |
 |---|---|---|
 | `db.operation` | string | `"query"` |
-| `db.statement` | string | SQL statement (truncated to 300 chars) |
+| `db.statement` | string | SQL statement (first 300 bytes plus an ellipsis when truncated) |
 
 ### `dolt.exec`
 
@@ -245,7 +262,7 @@ Emitted for each SQL write statement via `execContext()`.
 | Attribute | Type | Description |
 |---|---|---|
 | `db.operation` | string | `"exec"` |
-| `db.statement` | string | SQL statement (truncated to 300 chars) |
+| `db.statement` | string | SQL statement (first 300 bytes plus an ellipsis when truncated) |
 
 ### `dolt.query_row`
 
@@ -254,11 +271,11 @@ Emitted for single-row queries via `queryRowContext()`.
 | Attribute | Type | Description |
 |---|---|---|
 | `db.operation` | string | `"query_row"` |
-| `db.statement` | string | SQL statement (truncated to 300 chars) |
+| `db.statement` | string | SQL statement (first 300 bytes plus an ellipsis when truncated) |
 
 ### `dolt.commit`
 
-Emitted for DOLT_COMMIT operations. Carries only the shared `doltSpanAttrs()` (see the note at the top of this section) — the commit message no longer appears on this span. It survives only as `db.commit_msg` on the `storage.RunInTransaction` / `storage.RunInIssueLifecycleTransaction` spans (`internal/telemetry/storage.go:556,564`).
+Emitted for DOLT_COMMIT operations. Carries only the shared `doltSpanAttrs()` (see the note at the top of this section) — the commit message does not appear on this span. It is recorded as `db.commit_msg` on the `storage.RunInTransaction` / `storage.RunInIssueLifecycleTransaction` spans.
 
 ### `dolt.push`
 
@@ -361,7 +378,9 @@ Emitted by the compaction engine (`bd compact`) via `internal/compact/haiku.go`,
 
 ### `anthropic.messages.new`
 
-One span per Anthropic API call. The `bd.ai.operation` attribute distinguishes the two callers.
+One span per compaction or duplicate-detection request. Compaction retries
+share that request's span. The `bd.ai.operation` attribute distinguishes the
+two callers.
 
 | Attribute | Type | Description |
 |---|---|---|
@@ -391,9 +410,15 @@ One span per Anthropic API call. The `bd.ai.operation` attribute distinguishes t
 | `bd.db.circuit_rejected` | Counter | — | ✅ Implemented |
 | `bd.db.serialization_errors` | Counter | — | ✅ Implemented |
 | `bd.write_retries_total` | Counter | `type` (`serialization` \| `connection`) | ✅ Implemented |
+| `bd.db.post_tx_commit_dropped` | Counter | — | ✅ Recorded when the SQL transaction landed but its Dolt history commit was abandoned after retries |
+| `bd.db.ignored_tx_fresh_pool` | Counter | — | ✅ Recorded when an ignored-table transaction needs a dedicated connection pool |
 | `bd.db.conn_acquire_ms` | Histogram | — | ✅ Implemented |
 | `bd.db.pool_wait_count` | Counter | — | ✅ Implemented |
 | `bd.db.pool_wait_ms` | Histogram | — | ✅ Implemented |
+| `bd.db.pool_open` | Observable gauge | — | ✅ Open connections, from `sql.DB.Stats()` |
+| `bd.db.pool_in_use` | Observable gauge | — | ✅ Connections in use |
+| `bd.db.pool_idle` | Observable gauge | — | ✅ Idle connections |
+| `bd.db.pool_max_open` | Observable gauge | — | ✅ Configured maximum open connections |
 | `bd.claim_verify_lost_total` | Counter | `op` (`claim` \| `unclaim` \| `guarded-update` \| `ready-claim`) | ✅ Implemented |
 | `bd.claim_verify_recovered_total` | Counter | `op`, `outcome` | 🔲 Registered, not recorded |
 | `bd.ai.input_tokens` | Counter | `bd.ai.model` | ✅ Implemented (compact only) |
@@ -405,7 +430,7 @@ One span per Anthropic API call. The `bd.ai.operation` attribute distinguishes t
 ## 9. Recommended Indexed Attributes
 
 ```
-host, os, bd.command, bd.version, bd.actor, db.operation, db.statement,
+host.name, service.name, service.version, bd.command, bd.version, bd.actor, db.operation, db.statement,
 bd.issue.id, bd.issue.type, hook.event, hook.path, bd.ai.model, bd.ai.operation
 ```
 
@@ -421,52 +446,40 @@ Key variables: `BD_OTEL_ENABLED=true` (master switch) plus the standard SDK vars
 
 ## Appendix: Source Reference Audit
 
-Audited against **`main` @ `5eb7c25dd`**. All line numbers below refer to that commit.
+Reviewed against release baseline
+`ee9e56b3dc7c047c8f5f956730103b0893fb8c5f`. Source symbols below replace
+line numbers from an older main-branch snapshot. This is a source review;
+it does not claim that an exporter or remote telemetry backend was exercised.
 
-Every metric name, span name, and attribute listed in this document is backed by a specific source location. This table exists to prevent documentation drift and to make re-verification straightforward after code changes.
+### Instrument registration and recording
 
-### Metrics (`internal/telemetry/storage.go`, `internal/storage/dolt/store.go`, `internal/compact/haiku.go`)
+| Signal group | Registration and recording source |
+|---|---|
+| `bd.storage.*`, `bd.issue.count` | `internal/telemetry/storage.go`: `WrapStorage`, `op`, `done`, `GetStatistics`; issueops decorators in the same directory share these instruments. |
+| `bd.db.retry_count`, `bd.db.serialization_errors`, `bd.write_retries_total` | `internal/storage/dolt/store.go`: instrument `init` and retry paths. |
+| `bd.db.lock_wait_ms`, `bd.claim_verify_recovered_total` | Registered in `store.go`; no recording call on this release line. |
+| `bd.db.circuit_trips`, `bd.db.circuit_rejected` | Registered and recorded in `store.go` circuit-breaker paths. |
+| `bd.db.post_tx_commit_dropped` | Registered in `store.go`; recorded by post-transaction commit handling there and in `issue_operations_tx.go`. |
+| `bd.db.ignored_tx_fresh_pool` | Registered in `store.go`; recorded in `transaction.go`. |
+| `bd.db.conn_acquire_ms`, `bd.db.pool_wait_count`, `bd.db.pool_wait_ms` | Registered in `store.go`; recorded in `transaction.go`. |
+| `bd.db.pool_open`, `bd.db.pool_in_use`, `bd.db.pool_idle`, `bd.db.pool_max_open` | `store.go`: `registerPoolGauges` callbacks read `sql.DB.Stats()`. |
+| `bd.claim_verify_lost_total` | Registered in `store.go`; recorded in `claim_verify.go` and `issues.go`. |
+| `bd.ai.input_tokens`, `bd.ai.output_tokens`, `bd.ai.request.duration` | `internal/compact/haiku.go`: `initAIMetrics` and `callWithRetry`. Duplicate detection records span attributes instead. |
 
-| Metric (SDK name) | Type | Source |
-|-------------------|------|--------|
-| `bd.storage.operations` | Counter | `storage.go:46` — `m.Int64Counter("bd.storage.operations")` |
-| `bd.storage.operation.duration` | Histogram | `storage.go:49` — `m.Float64Histogram("bd.storage.operation.duration")` |
-| `bd.storage.errors` | Counter | `storage.go:53` — `m.Int64Counter("bd.storage.errors")` |
-| `bd.issue.count` | Gauge | `storage.go:56` — `m.Int64Gauge("bd.issue.count")` |
-| `bd.db.retry_count` | Counter | `store.go:872` — `m.Int64Counter("bd.db.retry_count")` |
-| `bd.db.lock_wait_ms` | Histogram | `store.go:876` — registered; `.Record()` not called anywhere |
-| `bd.db.circuit_trips` | Counter | `store.go:880` — `m.Int64Counter("bd.db.circuit_trips")` |
-| `bd.db.circuit_rejected` | Counter | `store.go:884` — `m.Int64Counter("bd.db.circuit_rejected")` |
-| `bd.db.serialization_errors` | Counter | `store.go:888` — registered; recorded at `store.go:1103,1116` |
-| `bd.write_retries_total` | Counter | `store.go:892` — registered; recorded at `store.go:1104,1117,1124` (`type=serialization\|connection`) |
-| `bd.db.conn_acquire_ms` | Histogram | `store.go:896` — registered; recorded at `transaction.go:167` |
-| `bd.db.pool_wait_count` | Counter | `store.go:900` — registered; recorded at `transaction.go:174` |
-| `bd.db.pool_wait_ms` | Histogram | `store.go:904` — registered; recorded at `transaction.go:176` |
-| `bd.claim_verify_lost_total` | Counter | `store.go:908` — registered; recorded at `claim_verify.go:196`, `issues.go:439` |
-| `bd.claim_verify_recovered_total` | Counter | `store.go:912` — registered; `.Add()` not called anywhere |
-| `bd.ai.input_tokens` | Counter | `haiku.go:117` — `m.Int64Counter("bd.ai.input_tokens")` |
-| `bd.ai.output_tokens` | Counter | `haiku.go:121` — `m.Int64Counter("bd.ai.output_tokens")` |
-| `bd.ai.request.duration` | Histogram | `haiku.go:125` — `m.Float64Histogram("bd.ai.request.duration")` |
+Paths without a directory in this table are under `internal/storage/dolt/`.
 
-### Spans and attributes
+### Span and attribute sources
 
-| Span name | Attributes | Source |
-|-----------|-----------|--------|
-| `bd.command.<name>` | `bd.command`, `bd.version`, `bd.args` (scrubbed) | built in `cmd/bd/command_telemetry.go` (`startCommandSpan`/`commandSpanAttrs`), called from `cmd/bd/main.go:938` |
-| `bd.command.<name>` | `bd.actor` (added later) | `cmd/bd/main.go:1367` |
-| `storage.<op>` / `storage.<Role>.<Method>` (all methods) | `db.operation` + method-specific attrs | `internal/telemetry/storage.go:75-76` (role decorators throughout `internal/telemetry/`) |
-| `dolt.query` | `db.operation="query"`, `db.statement` + `doltSpanAttrs()` | `store.go:1309` |
-| `dolt.exec` | `db.operation="exec"`, `db.statement` + `doltSpanAttrs()` | `store.go:1168` |
-| `dolt.query_row` | `db.operation="query_row"`, `db.statement` + `doltSpanAttrs()` | `store.go:1338` |
-| `dolt.commit` | `doltSpanAttrs()` only | `store.go:2901` |
-| `dolt.push` / `dolt.force_push` | `dolt.remote`, `dolt.branch` | `store.go:3674-3682` |
-| `dolt.pull` | `dolt.remote`, `dolt.branch` | `store.go:3777-3781` |
-| `dolt.merge` | `dolt.merge_branch`; `dolt.conflicts` | `store.go:4348`; conflicts at `store.go:4370` |
-| `dolt.merge_with_strategy` | `dolt.merge_branch`, `dolt.merge_strategy` | `store.go:4395` |
-| `dolt.branch` | `dolt.branch` | `store.go:4309-4312` |
-| `dolt.checkout` | `dolt.branch` | `store.go:4326-4329` |
-| `hook.exec` | `hook.event`, `hook.path`, `bd.issue_id` | `hooks_unix.go:31-36` |
-| `hook.exec` events | `hook.stdout` / `hook.stderr` with `output`, `bytes` | `hooks_otel.go:14, 20` |
-| `anthropic.messages.new` | `bd.ai.model`, `bd.ai.operation` | `haiku.go:133-138` |
-| `anthropic.messages.new` | `bd.ai.input_tokens`, `bd.ai.output_tokens`, `bd.ai.attempts` | `haiku.go:171-175` |
-| `anthropic.messages.new` | `bd.ai.batch_size`; `bd.ai.duration_ms` (find_duplicates only) | `find_duplicates.go:466-470`; `find_duplicates.go:491` |
+| Span | Source |
+|---|---|
+| `bd.command.<name>` | `cmd/bd/command_telemetry.go`: `commandSpanAttrs` and `startCommandSpan`; actor is added after resolution in `cmd/bd/main.go`. |
+| `storage.<op>`, `storage.<Role>.<Method>` | `internal/telemetry/storage.go`: `op` prefixes the operation and adds `db.operation`; role decorators supply their own operation names. |
+| `dolt.query`, `dolt.exec`, `dolt.query_row` | `store.go`: `queryContext`, `execContext`, `queryRowContext`; `spanSQL` truncates SQL, `doltSpanAttrs` supplies shared attributes. |
+| `dolt.commit` | `store.go`: `commitWorkingSet`; shared attributes only. |
+| `dolt.push`, `dolt.force_push`, `dolt.pull` | `store.go`: `PushRemote`, `PullRemote`; remote and branch attributes. |
+| `dolt.branch`, `dolt.checkout` | `store.go`: `Branch`, `Checkout`; branch attribute. |
+| `dolt.merge`, `dolt.merge_with_strategy` | `store.go`: `Merge`, `MergeWithStrategy`; branch, conflict and strategy attributes as described above. |
+| `hook.exec`, `hook.stdout`, `hook.stderr` | `internal/hooks/hooks_unix.go` and `hooks_otel.go`: execution span and output events. |
+| `anthropic.messages.new` | `internal/compact/haiku.go`: `callWithRetry`; `cmd/bd/find_duplicates.go`: duplicate-detection request span. |
+
+Paths without a directory in this table are under `internal/storage/dolt/`.

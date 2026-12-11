@@ -3,9 +3,9 @@ title: JSON Output Schema Contract
 description: The stable JSON output contract for bd --json commands, covering the schema_version envelope, per-command fields, and consumer guidelines.
 ---
 
-Last reviewed: 2026-08-07
+Last reviewed: 2026-12-08
 
-Freshness source: `cmd/bd/output.go`, `cmd/bd/errors.go`, and
+Freshness source: `cmd/bd/output.go`, `cmd/bd/errors.go`, `internal/types/types.go`, and
 `cmd/bd/protocol/json_contract_test.go`.
 
 All `bd` commands that support `--json` output can wrap their response in
@@ -70,7 +70,7 @@ bd create "Example" --json | jq '.schema_version'
 Current version: **1**
 
 The `schema_version` field is an integer that increments when:
-- Fields are added, renamed, or removed
+- Required fields are added, or existing fields are renamed or removed
 - Output structure changes (e.g., nesting depth)
 - Field types change (e.g., string to integer)
 
@@ -154,7 +154,8 @@ though some command-result error paths emit the same shape to stdout:
 `error` and `schema_version` are always present. In envelope mode
 (`BD_JSON_ENVELOPE=1`) the error payload moves inside the envelope:
 `{"schema_version": 1, "data": {"error": ..., "code": ..., "hint": ...}}`.
-JSON-mode errors exit with code 1.
+Generic JSON-mode errors exit with code 1. Typed refusals can use a different
+documented exit code; selecting `--json` does not turn every refusal into exit 1.
 
 ## Field Contracts by Command
 
@@ -163,7 +164,7 @@ JSON-mode errors exit with code 1.
 Required fields per item:
 - `id` (string): Issue ID (e.g., "beads-abc")
 - `title` (string): Issue title
-- `status` (string): open, in_progress, closed, deferred
+- `status` (string): open, in_progress, blocked, deferred, closed, or a configured custom status
 - `priority` (number): 0-4
 - `issue_type` (string): bug, feature, task, epic, chore
 - `created_at` (string): RFC3339 timestamp
@@ -194,9 +195,10 @@ Each item includes all standard issue fields plus:
 Returns a top-level JSON array with one element per requested ID; items do
 not carry `schema_version` (this shape is pinned by a contract test — a
 change here is a breaking wire change). Same required fields as list
-items, plus:
-- `description` (string)
-- `acceptance_criteria` (string)
+items, plus these detail fields (`description`, `acceptance_criteria` and
+`dependencies` can be omitted when empty):
+- `description` (string, optional)
+- `acceptance_criteria` (string, optional)
 - `revision` (string): guarded-write optimistic-concurrency token, an opaque
   decimal string compared by equality and echoed back verbatim; always present,
   including a legacy `"0"`

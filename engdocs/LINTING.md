@@ -1,6 +1,6 @@
 # Linting Policy
 
-Last reviewed: 2026-08-10
+Last reviewed: 2026-12-08
 
 Freshness source: `.golangci.yml`, `scripts/ci/pr-lint.sh`, `Makefile`,
 `.github/workflows/pr.yml`, and `.github/workflows/main.yml`.
@@ -13,11 +13,13 @@ Lint is a required CI gate, and it runs in TWO LANES over the same pinned
 golangci-lint v2.10.1 release and the same `.golangci.yml`. Each must pass with
 zero issues in its own scope.
 
-- **The PR lane reports only what the PR introduces.** Both of its jobs are
-  scoped to the diff against the merge base with `main`: the `lint` job passes
-  `only-new-issues`, and `pr-lint-wrapper` runs the repository-owned
-  `ci-pr-lint` wrapper with `BD_LINT_NEW_FROM_MERGE_BASE`. A finding in code the
-  PR did not touch does not block it.
+- **The PR lane reports only what the PR introduces.** The `lint` job installs
+  the pinned binary with `scripts/ci/install-golangci-lint.sh` and passes
+  `--new-from-rev` with the PR or merge-group base SHA. It no longer uses the
+  `only-new-issues` action input. `pr-lint-wrapper` runs the repository-owned
+  `ci-pr-lint` wrapper with `BD_LINT_NEW_FROM_MERGE_BASE=origin/main` in this
+  release line. When validating a fork-baseline PR locally, supply that actual
+  target ref instead of `origin/main`.
 - **The main lane sweeps the whole tree.** Both jobs run unscoped on every push
   to `main`, so a finding that lands there reds main's own run rather than every
   open PR.
@@ -37,7 +39,7 @@ answered.
 
 The wrapper runs:
 
-- `make fmt-check`;
+- `scripts/ci/fmt-check.sh`;
 - golangci-lint with `.golangci.yml`, readonly module downloads, a five-minute
   timeout, the `gms_pure_go` build tag, and `--new-from-merge-base` when
   `BD_LINT_NEW_FROM_MERGE_BASE` names a ref; and
