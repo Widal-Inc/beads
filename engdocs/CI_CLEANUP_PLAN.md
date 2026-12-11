@@ -1,14 +1,47 @@
 # CI Cleanup Plan
 
-Last reviewed: 2026-08-10
+Last reviewed: 2026-12-08
 
 Freshness source: `engdocs/CI_TEST_SURFACE_AUDIT.md`, `.github/workflows/*.yml`,
 `.buildflags`, `.golangci.yml`, `scripts/ci/pr-lint.sh`, `Makefile`, package test
 manifests, and maintainer decision review.
 
-This document records the agreed target shape for CI cleanup. It is the policy
-and roadmap layer; the current inventory remains in
-[`CI_TEST_SURFACE_AUDIT.md`](CI_TEST_SURFACE_AUDIT.md).
+This document preserves the cleanup plan and its historical measurements.
+The implementation has moved beyond several of its initial assumptions. Use
+[`TESTING.md`](TESTING.md), the workflow files and their repository-owned
+wrappers for current commands. [`CI_TEST_SURFACE_AUDIT.md`](CI_TEST_SURFACE_AUDIT.md)
+is the dated inventory that informed the plan, not a live report of CI results.
+
+## Current release-line implementation
+
+Reviewed against the release baseline at
+`ee9e56b3dc7c047c8f5f956730103b0893fb8c5f`. This is a source audit, not a claim
+that hosted jobs or branch-protection settings were checked successfully.
+
+| Surface | Implemented behavior |
+|---|---|
+| PR platforms | The broad test matrix is push-to-main only, but PRs have targeted native macOS/Windows preflight, generated-hook process and doc-freshness jobs, plus Windows Make-shell and focused regression jobs. The old Linux-only goal below is not the full current matrix. |
+| Build artifacts | `build-artifacts` builds and uploads the Linux binary, checksums and manifest. Policy and lint remain separate jobs; they are not all folded into the artifact producer. Consumers verify the checksums and use `BEADS_TEST_BD_BINARY` where configured. |
+| Core wrapper | `scripts/ci/pr-core.sh` sources `.buildflags`, enters the isolated test environment and runs race-enabled short tests with a 30-minute per-package timeout, excluding `TestEmbedded`. Package and test parallelism default to four. |
+| Policy wrapper | `scripts/ci/pr-policy.sh` checks build tags, install guidance, versions, CLI flags, reference freshness, `testing.Short` boundaries, the workapi frontend boundary, JSONL changes and the OpenAPI spec gate. |
+| Lint | Both native and non-CGO Windows passes use golangci-lint v2.10.1. The direct PR lint job uses the actual PR/merge-group base SHA; the wrapper's workflow configuration uses `origin/main`. Local fork-baseline validation must select its actual target ref. See [LINTING.md](LINTING.md). |
+| Main integration | The measured six package shards and eight `cmd/bd` shards are implemented, alongside separate proxied, embedded and native-platform lanes. Their job-level conditions and build dependencies remain authoritative. |
+| Release | Canonical-repository publication depends on version consistency and the MCP/npm gates. There is no website release gate on this line. The fork's existing release exceptions remain explicit in `release.yml`; successful main CI does not replace those release conditions. |
+| Measurements | `ci-measurements.yml` exists with manual and reusable triggers. Its current suite choices exclude the historical website measurement. Recorded timings below belong to their named commits and have not been rerun by this review. |
+| Required checks | `PR` and `PR Risk` contain aggregate `CI Gate / Required` jobs backed by `.github/scripts/ci-gate.sh`. Their existence does not prove an organization has configured them as required checks. |
+
+This docs repair changes no workflow, runner route, skip list, freshness age
+limit or publishing permission. Fork-baseline routing changes are separate
+work; the snapshot above describes this baseline before those changes land.
+
+## Reading the historical plan
+
+The remaining goals, rollout steps, branch names and measurement results record
+the original proposal and its incremental rollout. Statements such as "initial
+implementation" or "not promoted yet" describe that point in the rollout;
+they do not override the current source summary above. Historical command
+snippets are preserved as evidence of the measured shape, not as a second
+testing policy.
 
 ## Goals
 

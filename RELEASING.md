@@ -320,6 +320,77 @@ The release workflow is intentionally gated to `refs/tags/v*`. A manual
 workflow dispatch from a branch will skip publishing jobs; manual reruns must
 select the release tag.
 
+### Fork runner routing and immutable-tag recovery
+
+The approved route for this public fork is standard GitHub-hosted runners.
+PR, PR Risk, Main and Release Linux jobs use the `CI_RUNNER` repository
+variable, currently `ubuntu-24.04`. The explicit distribution pin avoids moving
+to a newer Ubuntu release before the pinned toolchain and system-library
+dependencies are validated there. Leaving the variable unset selects
+`ubuntu-latest`, so retain the explicit pin for this release line.
+Native Windows and macOS jobs keep their standard hosted
+runners; standard hosted compute in public repositories is
+[free](https://docs.github.com/en/actions/concepts/billing-and-usage).
+Larger paid runners are not part of this route.
+
+A custom Linux pool remains an explicit opt-in through `CI_RUNNER`, scoped to
+this fork. Other repositories and native Windows/macOS matrix entries keep
+their defaults. Before opting into a self-hosted pool, its owners must verify
+isolation between public PR code and publishing. Do not point fork builds at
+the privileged `widal-release` runner. The Linux release runner needs an amd64
+Ubuntu environment with passwordless sudo and apt, as used by the existing
+cross-compilation toolchain installation.
+
+Main's full Linux/macOS test matrix, Linux integration packages, cmd/bd
+integration shards, proxied cmd shards and Windows smoke tests also run on
+pushes to the fork baseline. Their main-branch behavior, native platforms,
+build dependencies and embedded-tier gates are preserved. Non-push events do
+not enter these five push-only families.
+
+Changing `CI_RUNNER` does not revoke an existing organization runner-group
+grant. Owners must remove and verify obsolete shared self-hosted access before
+merging or publishing through this fork. An empty repository-local runner list
+does not establish that organization access was removed; record any missing
+organization permissions that prevent verification. The hosted route still
+requires fresh review and green required CI checks. External PR approval and
+the release recovery option remain explicit gates.
+
+Changing a branch workflow does not change the workflow stored in an existing
+tag. For the immutable `v1.3.4-widal.2` tag, the Release workflow has an explicit
+recovery option. After this workflow has been reviewed and merged into
+`baseline/her-551-v1.3.4`, and repository Actions and runner access work, the
+release operator can run:
+
+```bash
+gh workflow run release.yml --repo Widal-Inc/beads \
+  --ref baseline/her-551-v1.3.4 -f recover_widal_2=true
+```
+
+The workflow already exists with `workflow_dispatch` on the default branch,
+which GitHub [requires for branch dispatch](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/manually-run-a-workflow).
+Recovery is accepted only on the baseline branch in this fork. It verifies the
+tag resolves to `a660d1a7f8a794c0941bbc6e561fa4c2a04fb18b` and the source base
+version is `1.3.4`. Both release builders check out that exact commit and
+recheck the tag. GoReleaser receives the verified release tag explicitly;
+Darwin builds receive that same version. No tag is created or moved. Normal
+branch dispatch with the option unset still publishes nothing.
+
+The existing GoReleaser build publishes its assets first. The native macOS
+job then builds both Darwin architectures with CGO, runs the arm64 embedded
+Dolt smoke test, and uploads the Darwin archives. Its final check downloads
+the assets and requires exactly one checksum row for each Linux and Darwin
+amd64/arm64 archive, then verifies every checksum. A failed macOS job leaves
+a partial release; do not call it complete until that job and the downloaded
+asset checks pass. PyPI, npm and attestations remain canonical-only.
+
+Validate workflow changes locally with `actionlint` and
+`python3 scripts/ci/test-fork-release.py` (requires PyYAML). This exercises
+provenance failures and archive/checksum failures without publishing. It
+does not prove runner access, native builds, or a successful Actions dispatch.
+The earlier repository-wide `422 Actions has been disabled` response was
+independent of workflow routing: if it recurs, repository administrators must
+resolve it. Do not raise spending limits or claim a CI pass in its place.
+
 ## 2. GitHub Release
 
 ### Using GoReleaser (Recommended)
