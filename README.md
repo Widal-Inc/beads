@@ -266,6 +266,11 @@ bd close bd-a1b2 "Fixed"
 bypassing git repo discovery. `--stealth` sets `no-git-ops: true` in
 config, disabling all git hook installation and git operations.
 
+A `BEADS_DIR` inside the workspace remains local when the workspace is
+accessed through a filesystem alias, including before the directory is
+created. A symlink that leads outside the workspace selects an external
+directory.
+
 This is useful for:
 - **Non-git VCS** (Sapling, Jujutsu, Piper) — no `.git/` directory needed
 - **Monorepos** — point `BEADS_DIR` at a specific subdirectory

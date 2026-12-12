@@ -48,8 +48,14 @@ func (r *beadsDirFSRepositoryImpl) ResolveBeadsDirPath(ctx context.Context) doma
 }
 
 func (r *beadsDirFSRepositoryImpl) BeadsDirIsLocal(ctx context.Context) bool {
-	workDir := filepath.Clean(utils.CanonicalizePath(r.workDir))
-	beadsDir := filepath.Clean(utils.CanonicalizePath(r.beadsDir))
+	workDir, err := canonicalLocalityPath(r.workDir)
+	if err != nil {
+		return false
+	}
+	beadsDir, err := canonicalLocalityPath(r.beadsDir)
+	if err != nil {
+		return false
+	}
 	if beadsDir == workDir {
 		return true
 	}
@@ -58,6 +64,39 @@ func (r *beadsDirFSRepositoryImpl) BeadsDirIsLocal(ctx context.Context) bool {
 		return false
 	}
 	return rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
+}
+
+// canonicalLocalityPath resolves the existing ancestor before appending any
+// missing components. Init checks locality before creating .beads: resolving
+// only complete paths leaves a missing child in its original spelling while
+// its workspace has already had symlinks and macOS filesystem aliases resolved.
+func canonicalLocalityPath(path string) (string, error) {
+	ancestor, err := filepath.Abs(path)
+	if err != nil {
+		return "", err
+	}
+	suffix := ""
+	for {
+		_, err := os.Lstat(ancestor)
+		if err == nil {
+			// Resolve an existing symlink, including ancestors outside the
+			// workspace. A dangling link must not be treated as a missing child.
+			resolved, err := filepath.EvalSymlinks(ancestor)
+			if err != nil {
+				return "", err
+			}
+			return filepath.Join(utils.CanonicalizePath(resolved), suffix), nil
+		}
+		if !errors.Is(err, os.ErrNotExist) {
+			return "", err
+		}
+		parent := filepath.Dir(ancestor)
+		if parent == ancestor {
+			return "", err
+		}
+		suffix = filepath.Join(filepath.Base(ancestor), suffix)
+		ancestor = parent
+	}
 }
 
 func (r *beadsDirFSRepositoryImpl) CreateBeadsDir(ctx context.Context) error {

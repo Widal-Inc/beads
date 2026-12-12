@@ -2,10 +2,12 @@ package fs
 
 import (
 	"bytes"
+	"context"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
+	"testing"
 
 	"github.com/steveyegge/beads/internal/config"
 	"github.com/steveyegge/beads/internal/storage/domain"
@@ -449,8 +451,9 @@ func (s *testSuite) resolveBeadsDirPathLocalFallback() {
 }
 
 func (s *testSuite) beadsDirIsLocalTrue() {
-	_, _, repo := s.newRepo()
-	s.True(repo.BeadsDirIsLocal(s.Ctx()))
+	workDir, beadsDir, repo := s.newRepo()
+	s.True(repo.BeadsDirIsLocal(s.Ctx()), "workDir=%q beadsDir=%q canonicalWork=%q canonicalBeads=%q",
+		workDir, beadsDir, utils.CanonicalizePath(workDir), utils.CanonicalizePath(beadsDir))
 }
 
 func (s *testSuite) beadsDirIsLocalFalseEnv() {
@@ -461,6 +464,63 @@ func (s *testSuite) beadsDirIsLocalFalseEnv() {
 	repo := NewBeadsDirFSRepository(workDir, testTemplates())
 
 	s.False(repo.BeadsDirIsLocal(s.Ctx()), "explicit BEADS_DIR outside workDir is not local")
+}
+
+// Locality is checked before init creates .beads. Exercise real filesystem
+// aliases with a missing suffix, and keep external symlinks outside the boundary.
+func TestBeadsDirLocality(t *testing.T) {
+	root := t.TempDir()
+	workDir := filepath.Join(root, "work")
+	outside := filepath.Join(root, "work-sibling")
+	for _, dir := range []string{workDir, outside, filepath.Join(workDir, "nested")} {
+		if err := os.Mkdir(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	alias := filepath.Join(root, "alias")
+	externalLink := filepath.Join(workDir, "external")
+	internalLink := filepath.Join(workDir, "internal")
+	dangling := filepath.Join(workDir, "dangling")
+	for link, target := range map[string]string{
+		alias:        workDir,
+		externalLink: outside,
+		internalLink: filepath.Join(workDir, "nested"),
+		dangling:     filepath.Join(outside, "absent"),
+	} {
+		if err := os.Symlink(target, link); err != nil {
+			t.Fatal(err)
+		}
+	}
+	file := filepath.Join(workDir, "file")
+	if err := os.WriteFile(file, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cases := []struct {
+		name  string
+		work  string
+		beads string
+		local bool
+	}{
+		{"missing_child_via_alias", alias, filepath.Join(alias, ".beads"), true},
+		{"missing_nested_child_via_alias", alias, filepath.Join(alias, "pending", ".beads"), true},
+		{"same_directory", alias, workDir, true},
+		{"internal_symlink", workDir, filepath.Join(internalLink, ".beads"), true},
+		{"sibling_with_shared_prefix", workDir, filepath.Join(outside, ".beads"), false},
+		{"external_symlink", workDir, externalLink, false},
+		{"missing_child_through_external_symlink", workDir, filepath.Join(externalLink, "pending", ".beads"), false},
+		{"dangling_symlink", workDir, dangling, false},
+		{"missing_child_through_dangling_symlink", workDir, filepath.Join(dangling, ".beads"), false},
+		{"child_of_regular_file", workDir, filepath.Join(file, ".beads"), false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("BEADS_DIR", tc.beads)
+			repo := NewBeadsDirFSRepository(tc.work, testTemplates())
+			if got := repo.BeadsDirIsLocal(context.Background()); got != tc.local {
+				t.Fatalf("BeadsDirIsLocal(work=%q, beads=%q) = %v, want %v", tc.work, tc.beads, got, tc.local)
+			}
+		})
+	}
 }
 
 // statically assert the BeadsDirTemplates type is reachable for downstream callers.
