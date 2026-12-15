@@ -3,13 +3,13 @@ title: Recovery Playbooks
 description: Step-by-step recovery for bd init and bd dolt push/pull refusals, including the primary-key fork playbook
 ---
 
-Last reviewed: 2026-09-08
+Last reviewed: 2026-12-08
 
 Freshness source: `cmd/bd/init.go`, `cmd/bd/init_safety.go`,
-`cmd/bd/init_safety_test.go`, and `cmd/bd/dolt.go`.
+`cmd/bd/init_safety_test.go`, `cmd/bd/bootstrap.go`, and `cmd/bd/dolt.go`.
 
-This document lives next to the ADRs and matches the structure of `bd`'s
-error messages: each named refusal in `bd init` and `bd dolt push`/`pull`
+This document matches the structure of `bd`'s error messages: each named
+refusal in `bd init` and `bd dolt push`/`pull`
 has a labeled anchor here with step-by-step recovery instructions. The
 `bd dolt push`/`pull` fork refusal deep-links its anchor directly; since
 [#5310](https://github.com/gastownhall/beads/pull/5310) the `bd init`
@@ -59,8 +59,11 @@ Pick the one that matches your intent.
 bd bootstrap
 ```
 
-This clones the remote's Dolt database into a fresh local `.beads/`.
-Your local state is ignored; the team's history becomes yours.
+On a fresh clone with no local database, this adopts the remote's Dolt history.
+Bootstrap preserves an existing local database and validates it instead of
+replacing it. Use `bd bootstrap --dry-run` to inspect the selected action;
+to recover a divergent local history, keep its issues and use a fresh checkout
+as described in [pk-fork-refused](#pk-fork-refused).
 
 ### 2. You want to diagnose what went wrong before deciding
 
@@ -266,14 +269,22 @@ bd dolt push --force       # make the remote authoritative
 case the gate is asking about — follow the guidance it prints on the canonical
 clone.)
 
-### 3. On EVERY other clone: save local-only work, re-clone, re-apply
+### 3. On EVERY other clone: save local-only work and recover into a fresh checkout
 
 ```
 bd export --all -o /tmp/beads-local.jsonl    # safety net for un-synced work
-rm -rf .beads/dolt                           # discard the un-mergeable history
-bd bootstrap                                 # re-clone from the remote
-bd import /tmp/beads-local.jsonl             # re-apply local-only work
+git clone <project-git-url> recovered-checkout
+cd recovered-checkout
+bd bootstrap --dry-run                     # confirm it will clone the canonical remote
+bd bootstrap --yes
+bd import /tmp/beads-local.jsonl            # re-apply local-only work
 ```
+
+Use a new local workspace for the recovered checkout; do not point it at the
+old clone's database through `BEADS_DIR` or external-server configuration.
+Keep the old checkout until the imported issues have been checked. This avoids
+assuming a database directory: embedded, managed-server and external-server
+workspaces store data in different places.
 
 `bd import` has upsert semantics: issues that only existed on this clone are
 re-created, newer local edits are applied, and rows older than what the
@@ -288,8 +299,8 @@ remote already has are skipped. Spot-check with `bd stats` afterwards.
 - **One designated migrator**: upgrade one machine, let it migrate, then
   `bd dolt push`.
 - **Every other clone adopts, does not pull**: after the migrator pushes, each
-  other clone upgrades the binary and runs `bd bootstrap` to adopt the migrated
-  database. `bd dolt pull` is *refused* while the clone still has pending
+  other clone upgrades the binary and bootstraps a fresh local checkout to adopt
+  the migrated database. `bd dolt pull` is *refused* while the clone still has pending
   migrations, so do not rely on it; the "sync before" step above is what
-  preserves these clones' work, because `bd bootstrap` replaces the local
+  preserves these clones' work. Bootstrap does not replace an existing local
   database.

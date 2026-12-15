@@ -1,14 +1,15 @@
 # `bd serve` operator runbook
 
-Last reviewed: 2026-08-10
+Last reviewed: 2026-12-08
 
 Freshness source: `internal/httpapi/server.go`,
 `internal/httpapi/events_watch.go`, `cmd/bd/serve.go` and
 `internal/httpapi/auth.go` — the operating-envelope constants, the fields their
 `event` emitters write, and the flag, posture and token-file rules.
 
-Every flag, error string, event name and reason value quoted below was checked
-against a build of those files, not read off the source.
+This review checks flags, error strings, event names and reason values against
+the release-line source files above. It does not claim a new live deployment
+or native execution check.
 
 Running the v0 HTTP surface. For the contract it serves — the operations, the
 error vocabulary, the cursor, the loopback posture — see
@@ -128,7 +129,8 @@ reaching the address would otherwise be the whole authorization: every peer
 that can reach it gets full read and claim access.
 
 ```
-bd serve --addr 0.0.0.0:7777 --auth-token-file /run/secrets/bd-tokens \
+bd serve --addr 0.0.0.0:7777 --allow-non-loopback \
+         --auth-token-file /run/secrets/bd-tokens \
          --allowed-host bd.internal.example
 ```
 
@@ -425,7 +427,7 @@ gives the shape, the `request_error` line gives the cause.
 | `--auth-token-file: token file <path>: open <path>: no such file or directory` | The token file is unreadable. Also `is a directory`, `contains no tokens`, and `is larger than 1048576 bytes; that is a mis-pointed path, not a token file`. All four are refusals at startup, never a server that binds anyway. |
 | `address already in use` | The fixed-port mutual exclusion working as intended: a second server is already on that port. |
 
-The five auth and bind refusals above are raised by `resolveServeConfig` before
+The auth and bind configuration refusals above are raised by `resolveServeConfig` before
 serve opens its database source or listener, independent of the workspace, so
 they read the same in every workspace mode. (The root command's
 `PersistentPreRunE` still resolves the workspace first, so a directory with no

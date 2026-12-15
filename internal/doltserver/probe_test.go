@@ -1,6 +1,7 @@
 package doltserver
 
 import (
+	"errors"
 	"net"
 	"sync/atomic"
 	"testing"
@@ -142,15 +143,20 @@ func TestDrainAndCloseProbe(t *testing.T) {
 			t.Fatalf("listen: %v", err)
 		}
 		t.Cleanup(func() { _ = ln.Close() })
+		releasePeer := make(chan struct{})
+		t.Cleanup(func() { close(releasePeer) })
+		greetingSent := make(chan error, 1)
 
 		go func() {
 			conn, acceptErr := ln.Accept()
 			if acceptErr != nil {
+				greetingSent <- acceptErr
 				return
 			}
-			_, _ = conn.Write(fakeMySQLGreeting)
-			time.Sleep(20 * time.Millisecond)
-			_ = conn.Close()
+			defer conn.Close()
+			_, writeErr := conn.Write(fakeMySQLGreeting)
+			greetingSent <- writeErr
+			<-releasePeer
 		}()
 
 		conn, err := net.DialTimeout("tcp", ln.Addr().String(), time.Second)
@@ -158,34 +164,41 @@ func TestDrainAndCloseProbe(t *testing.T) {
 			t.Fatalf("dial: %v", err)
 		}
 
-		start := time.Now()
-		greeted := DrainAndCloseProbe(conn)
-		elapsed := time.Since(start)
+		t.Cleanup(func() { _ = conn.Close() })
+		select {
+		case err := <-greetingSent:
+			if err != nil {
+				t.Fatalf("send greeting: %v", err)
+			}
+		case <-time.After(time.Second):
+			t.Fatal("peer did not send its greeting")
+		}
+
+		greeted := drainProbeWithWatchdog(t, conn)
 
 		if !greeted {
 			t.Errorf("DrainAndCloseProbe returned false for a peer that sent a greeting")
 		}
-		if elapsed > 150*time.Millisecond {
-			t.Errorf("DrainAndCloseProbe took %v against a greeting peer; want well under 150ms", elapsed)
-		}
 	})
 
-	t.Run("mute peer returns false within ~150ms", func(t *testing.T) {
+	t.Run("mute peer returns false on read deadline", func(t *testing.T) {
 		ln, err := net.Listen("tcp", "127.0.0.1:0")
 		if err != nil {
 			t.Fatalf("listen: %v", err)
 		}
 		t.Cleanup(func() { _ = ln.Close() })
+		releasePeer := make(chan struct{})
+		t.Cleanup(func() { close(releasePeer) })
 
 		go func() {
 			conn, acceptErr := ln.Accept()
 			if acceptErr != nil {
 				return
 			}
-			// Mute: never write, hold the connection open past the probe's
-			// own read-deadline window so the timeout path is exercised.
-			time.Sleep(500 * time.Millisecond)
-			_ = conn.Close()
+			defer conn.Close()
+			// Hold the peer open until cleanup. A missing read deadline must
+			// hit the watchdog, not pass because the peer eventually closes.
+			<-releasePeer
 		}()
 
 		conn, err := net.DialTimeout("tcp", ln.Addr().String(), time.Second)
@@ -193,17 +206,82 @@ func TestDrainAndCloseProbe(t *testing.T) {
 			t.Fatalf("dial: %v", err)
 		}
 
-		start := time.Now()
-		greeted := DrainAndCloseProbe(conn)
-		elapsed := time.Since(start)
+		greeted := drainProbeWithWatchdog(t, conn)
 
 		if greeted {
 			t.Errorf("DrainAndCloseProbe returned true for a mute peer")
 		}
-		if elapsed > 150*time.Millisecond {
-			t.Errorf("DrainAndCloseProbe took %v against a mute peer; want within ~150ms (100ms read deadline)", elapsed)
-		}
 	})
+}
+
+// Observe the I/O deadlines rather than requiring the calling goroutine to be
+// scheduled again within 50ms of the initial 100ms deadline. The real reads
+// must still time out, and a watchdog catches an unbounded read against the
+// peer held open above. The result channel synchronizes access to the observer.
+func drainProbeWithWatchdog(t *testing.T, conn net.Conn) bool {
+	t.Helper()
+	t.Cleanup(func() { _ = conn.Close() })
+	observed := &probeReadObserver{Conn: conn}
+	result := make(chan bool, 1)
+	start := time.Now()
+	go func() { result <- DrainAndCloseProbe(observed) }()
+
+	var greeted bool
+	select {
+	case greeted = <-result:
+		t.Logf("probe completed after %v", time.Since(start))
+	case <-time.After(time.Second):
+		t.Fatal("DrainAndCloseProbe did not complete within the 1s watchdog")
+	}
+
+	wantDeadlines := 1
+	if greeted {
+		wantDeadlines = 2
+	}
+	if len(observed.deadlines) != wantDeadlines {
+		t.Errorf("set %d read deadlines, want %d", len(observed.deadlines), wantDeadlines)
+	}
+	for i, deadline := range observed.deadlines {
+		budget := 100 * time.Millisecond
+		if i > 0 {
+			budget = 10 * time.Millisecond
+		}
+		if deadline.unset || deadline.remaining > budget {
+			t.Errorf("read deadline %d: unset=%v remaining=%v, want at most %v", i, deadline.unset, deadline.remaining, budget)
+		}
+	}
+	var timeout net.Error
+	if !errors.As(observed.readErr, &timeout) || !timeout.Timeout() {
+		t.Errorf("last read error = %v, want an I/O timeout", observed.readErr)
+	}
+	if _, err := conn.Write([]byte{0}); !errors.Is(err, net.ErrClosed) {
+		t.Errorf("write after probe = %v, want a locally closed connection", err)
+	}
+	return greeted
+}
+
+type probeReadObserver struct {
+	net.Conn
+	deadlines []probeDeadlineObservation
+	readErr   error
+}
+
+type probeDeadlineObservation struct {
+	unset     bool
+	remaining time.Duration
+}
+
+func (c *probeReadObserver) SetReadDeadline(deadline time.Time) error {
+	c.deadlines = append(c.deadlines, probeDeadlineObservation{
+		unset: deadline.IsZero(), remaining: time.Until(deadline),
+	})
+	return c.Conn.SetReadDeadline(deadline)
+}
+
+func (c *probeReadObserver) Read(buf []byte) (int, error) {
+	n, err := c.Conn.Read(buf)
+	c.readErr = err
+	return n, err
 }
 
 // TestProbeSQLServer covers the dial-failure path (unreachable address) and

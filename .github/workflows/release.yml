@@ -4,12 +4,17 @@ on:
   push:
     tags:
       - 'v*'
-  # Manual dispatch is only for rerunning a release from a v* tag. Publishing
-  # jobs below are tag-gated and skip branch refs.
+  # Normally select a v* tag. The explicit recovery option uses the reviewed
+  # baseline workflow to rebuild an immutable tag with the new runner routing.
   workflow_dispatch:
+    inputs:
+      recover_widal_2:
+        description: Rebuild immutable v1.3.4-widal.2 from the reviewed baseline workflow
+        type: boolean
+        default: false
 
 concurrency:
-  group: release-${{ github.ref }}
+  group: release-${{ inputs.recover_widal_2 && 'refs/tags/v1.3.4-widal.2' || github.ref }}
   cancel-in-progress: false
 
 permissions:
@@ -22,13 +27,54 @@ env:
   BD_DISABLE_EVENT_FLUSH: "1"
 
 jobs:
+  verify-fork-release:
+    # A successful no-op on ordinary tags keeps a skipped recovery ancestor
+    # from suppressing the canonical repository's downstream publish jobs.
+    if: >-
+      ${{ ((github.repository == 'gastownhall/beads' || github.repository == 'Widal-Inc/beads')
+      && startsWith(github.ref, 'refs/tags/v') && !inputs.recover_widal_2)
+      || (github.repository == 'Widal-Inc/beads'
+      && github.event_name == 'workflow_dispatch' && inputs.recover_widal_2
+      && github.ref == 'refs/heads/baseline/her-551-v1.3.4') }}
+    runs-on: ${{ github.repository == 'Widal-Inc/beads' && vars.CI_RUNNER || 'ubuntu-latest' }}
+    permissions:
+      contents: read
+    outputs:
+      tag: ${{ steps.source.outputs.tag }}
+      commit: ${{ steps.source.outputs.commit }}
+    steps:
+      - name: Use normal tag release gates
+        if: ${{ !inputs.recover_widal_2 }}
+        run: echo 'Ordinary tag release; existing version and package gates apply.'
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v6
+        if: inputs.recover_widal_2
+        with:
+          ref: refs/tags/v1.3.4-widal.2
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify immutable source and version
+        id: source
+        if: inputs.recover_widal_2
+        shell: bash
+        run: |
+          set -euo pipefail
+          tag=v1.3.4-widal.2
+          commit=a660d1a7f8a794c0941bbc6e561fa4c2a04fb18b
+          test "$(git rev-parse HEAD)" = "$commit"
+          test "$(git rev-parse "$tag^{commit}")" = "$commit"
+          code_version=$(sed -n 's/.*Version = "\([^"]*\)".*/\1/p' cmd/bd/version.go)
+          test "$code_version" = 1.3.4
+          test "$tag" = "v${code_version}-widal.2"
+          printf 'tag=%s\ncommit=%s\n' "$tag" "$commit" >> "$GITHUB_OUTPUT"
+          printf 'Verified source: %s at %s (base version %s)\n' "$tag" "$commit" "$code_version"
+
   # Pre-publish gate: refuse to publish a release whose version constants and
   # Docusaurus docs snapshot disagree. This blocks the failure mode where a tag
   # ships with version.go bumped but the docs snapshot missing (which otherwise
   # only surfaces as a red main after the artifacts are already published).
   verify-version-consistency:
     if: ${{ github.repository == 'gastownhall/beads' && startsWith(github.ref, 'refs/tags/v') }}
-    runs-on: ubuntu-latest
+    runs-on: ${{ github.repository == 'Widal-Inc/beads' && vars.CI_RUNNER || 'ubuntu-latest' }}
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v6
@@ -52,7 +98,7 @@ jobs:
     name: Release Package Gate (MCP)
     if: ${{ github.repository == 'gastownhall/beads' && startsWith(github.ref, 'refs/tags/v') }}
     needs: verify-version-consistency
-    runs-on: ubuntu-latest
+    runs-on: ${{ github.repository == 'Widal-Inc/beads' && vars.CI_RUNNER || 'ubuntu-latest' }}
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v6
@@ -85,7 +131,7 @@ jobs:
     name: Release Package Gate (npm)
     if: ${{ github.repository == 'gastownhall/beads' && startsWith(github.ref, 'refs/tags/v') }}
     needs: verify-version-consistency
-    runs-on: ubuntu-latest
+    runs-on: ${{ github.repository == 'Widal-Inc/beads' && vars.CI_RUNNER || 'ubuntu-latest' }}
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v6
@@ -113,7 +159,8 @@ jobs:
     # skip this job too, so the guard reads the gate results itself: the
     # canonical repository still needs both gates to succeed.
     if: >-
-      ${{ !cancelled() && startsWith(github.ref, 'refs/tags/v')
+      ${{ !cancelled() && ((startsWith(github.ref, 'refs/tags/v') && !inputs.recover_widal_2)
+      || (needs.verify-fork-release.result == 'success' && needs.verify-fork-release.outputs.commit != ''))
       && ((github.repository == 'gastownhall/beads'
       && needs.release-package-mcp.result == 'success'
       && needs.release-package-npm.result == 'success')
@@ -121,12 +168,23 @@ jobs:
     needs:
       - release-package-mcp
       - release-package-npm
-    runs-on: ubuntu-latest
+      - verify-fork-release
+    runs-on: ${{ github.repository == 'Widal-Inc/beads' && vars.CI_RUNNER || 'ubuntu-latest' }}
+    env:
+      RELEASE_TAG: ${{ needs.verify-fork-release.outputs.tag || github.ref_name }}
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v6
         with:
           fetch-depth: 0
+          ref: ${{ needs.verify-fork-release.outputs.commit || github.ref }}
+
+      - name: Recheck recovery tag before building
+        if: needs.verify-fork-release.outputs.commit != ''
+        run: test "$(git rev-parse "$RELEASE_TAG^{commit}")" = "$(git rev-parse HEAD)"
+
+      - name: Verify Linux runner architecture
+        run: test "$(uname -s)/$(uname -m)" = Linux/x86_64
 
       - name: Set up Go
         uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
@@ -181,6 +239,7 @@ jobs:
             ${{ github.repository == 'Widal-Inc/beads' && '--skip=announce' || (github.repository != 'gastownhall/beads' && '--skip=publish --skip=announce' || '') }}
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GORELEASER_CURRENT_TAG: ${{ env.RELEASE_TAG }}
           # The owner of the repository the release is published to
           # (.goreleaser.yml, release.github.owner): this repository's owner.
           BD_RELEASE_OWNER: ${{ github.repository_owner }}
@@ -211,14 +270,16 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
-          tag="${GITHUB_REF_NAME}"
+          tag="$RELEASE_TAG"
           version="${tag#v}"
           archive="beads_${version}_contract_corpus.tar.gz"
           tar -czf "$archive" -C cmd/bd/protocol/testdata corpus
           shasum -a 256 "$archive" | tee corpus-checksum.txt
           gh release upload "$tag" "$archive" --clobber
-          gh release download "$tag" --pattern checksums.txt --dir /tmp/corpus-sums
-          sums=/tmp/corpus-sums/checksums.txt
+          sums_dir=$(mktemp -d)
+          trap 'rm -rf "$sums_dir"' EXIT
+          gh release download "$tag" --pattern checksums.txt --dir "$sums_dir"
+          sums="$sums_dir/checksums.txt"
           # Idempotent on a job re-run (manual retry or flake): drop any prior
           # entry for this archive before appending the fresh checksum, so the
           # re-download+append never leaves a duplicate (or stale) corpus row.
@@ -237,15 +298,26 @@ jobs:
     # ancestor would skip this job too, so the guard reads goreleaser's result.
     if: >-
       ${{ !cancelled() && needs.goreleaser.result == 'success'
-      && startsWith(github.ref, 'refs/tags/v')
+      && ((startsWith(github.ref, 'refs/tags/v') && !inputs.recover_widal_2)
+      || (needs.verify-fork-release.result == 'success' && needs.verify-fork-release.outputs.commit != ''))
       && (github.repository == 'gastownhall/beads' || github.repository == 'Widal-Inc/beads') }}
-    needs: goreleaser
+    needs: [goreleaser, verify-fork-release]
     runs-on: macos-latest
+    env:
+      RELEASE_TAG: ${{ needs.verify-fork-release.outputs.tag || github.ref_name }}
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v6
         with:
           fetch-depth: 0
+          ref: ${{ needs.verify-fork-release.outputs.commit || github.ref }}
+
+      - name: Recheck recovery tag before building
+        if: needs.verify-fork-release.outputs.commit != ''
+        run: test "$(git rev-parse "$RELEASE_TAG^{commit}")" = "$(git rev-parse HEAD)"
+
+      - name: Verify native macOS runner architecture
+        run: test "$(uname -s)/$(uname -m)" = Darwin/arm64
 
       - name: Set up Go
         uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
@@ -254,7 +326,7 @@ jobs:
 
       - name: Extract version from tag
         id: version
-        run: echo "version=${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT"
+        run: echo "version=${RELEASE_TAG#v}" >> "$GITHUB_OUTPUT"
 
       - name: Build darwin/arm64
         env:
@@ -345,15 +417,36 @@ jobs:
           version="${{ steps.version.outputs.version }}"
           # Download existing checksums, append darwin entries, re-upload
           gh release download "v${version}" --pattern checksums.txt --dir /tmp/checksums
+          # A recovery retry must replace its own rows, not duplicate them.
+          for arch in arm64 amd64; do
+            grep -vF "beads_${version}_darwin_${arch}.tar.gz" /tmp/checksums/checksums.txt > /tmp/checksums/new.txt
+            mv /tmp/checksums/new.txt /tmp/checksums/checksums.txt
+          done
           cat darwin-checksums.txt >> /tmp/checksums/checksums.txt
           gh release upload "v${version}" /tmp/checksums/checksums.txt --clobber
+
+      - name: Verify four-platform archive and checksum contract
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          version="${RELEASE_TAG#v}"
+          dest=$(mktemp -d)
+          gh release download "$RELEASE_TAG" --dir "$dest"
+          cd "$dest"
+          for platform in linux_amd64 linux_arm64 darwin_amd64 darwin_arm64; do
+            archive="beads_${version}_${platform}.tar.gz"
+            test -s "$archive"
+            test "$(awk -v name="$archive" '$2 == name {n++} END {print n+0}' checksums.txt)" = 1
+          done
+          shasum -a 256 --check checksums.txt
 
   attest-release:
     # Attest the complete release after GoReleaser assets and the native macOS
     # archives have both populated checksums.txt.
     if: ${{ github.repository == 'gastownhall/beads' && startsWith(github.ref, 'refs/tags/v') }}
     needs: [goreleaser, goreleaser-macos]
-    runs-on: ubuntu-latest
+    runs-on: ${{ github.repository == 'Widal-Inc/beads' && vars.CI_RUNNER || 'ubuntu-latest' }}
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v6
@@ -396,7 +489,7 @@ jobs:
           sbom-path: ${{ steps.assets.outputs.sbom }}
 
   publish-pypi:
-    runs-on: ubuntu-latest
+    runs-on: ${{ github.repository == 'Widal-Inc/beads' && vars.CI_RUNNER || 'ubuntu-latest' }}
     needs: [release-package-mcp, goreleaser]
     if: ${{ github.repository == 'gastownhall/beads' && startsWith(github.ref, 'refs/tags/v') && !contains(github.ref_name, '-') }}
     steps:
@@ -431,7 +524,7 @@ jobs:
           uv tool run twine upload dist/*
 
   publish-npm:
-    runs-on: ubuntu-latest
+    runs-on: ${{ github.repository == 'Widal-Inc/beads' && vars.CI_RUNNER || 'ubuntu-latest' }}
     needs: [release-package-npm, goreleaser, goreleaser-macos]
     if: ${{ github.repository == 'gastownhall/beads' && startsWith(github.ref, 'refs/tags/v') && !contains(github.ref_name, '-') }}
     permissions:

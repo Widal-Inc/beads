@@ -106,8 +106,8 @@ func TestPRWorkflowExercisesWindowsBenchmarkEnvScrubbing(t *testing.T) {
 	workflow := readCIWorkflow(t, "pr.yml")
 	job := workflow.job(t, "pr-preflight-platforms")
 
-	if job.RunsOn != "${{ matrix.os }}" {
-		t.Errorf("pr-preflight-platforms runs-on = %q, want matrix.os", job.RunsOn)
+	if job.RunsOn != forkMatrixRunner {
+		t.Errorf("pr-preflight-platforms runs-on = %q, want %q", job.RunsOn, forkMatrixRunner)
 	}
 	if got := job.Strategy.Matrix.OS; !equalStrings(got, []string{"ubuntu-latest", "macos-latest", "windows-latest"}) {
 		t.Errorf("pr-preflight-platforms matrix os = %v, want required three-host matrix", got)
@@ -153,8 +153,8 @@ func TestPRWorkflowExercisesWindowsBenchmarkEnvScrubbing(t *testing.T) {
 func TestPRCIGateRequiresJSWasmHookExecution(t *testing.T) {
 	workflow := readCIWorkflow(t, "pr.yml")
 	job := workflow.job(t, "check-cmd-bd-puregeo-tests")
-	if job.RunsOn != "ubuntu-latest" {
-		t.Errorf("js/wasm hook job runs-on = %q, want ubuntu-latest", job.RunsOn)
+	if job.RunsOn != forkLinuxRunner {
+		t.Errorf("js/wasm hook job runs-on = %q, want %q", job.RunsOn, forkLinuxRunner)
 	}
 	if job.If != "" {
 		t.Errorf("js/wasm hook job is conditional: %q", job.If)
@@ -233,7 +233,7 @@ func TestPRCIGateRequiresGeneratedHookTimeoutProcessBoundary(t *testing.T) {
 
 	workflow := readCIWorkflow(t, "pr.yml")
 	job := workflow.job(t, jobName)
-	if job.RunsOn != "${{ matrix.os }}" || !equalStrings(job.Strategy.Matrix.OS, []string{"ubuntu-latest", "macos-latest", "windows-latest"}) {
+	if job.RunsOn != forkMatrixRunner || !equalStrings(job.Strategy.Matrix.OS, []string{"ubuntu-latest", "macos-latest", "windows-latest"}) {
 		t.Errorf("generated-hook process job is not the required three-host matrix: runs-on=%q os=%v", job.RunsOn, job.Strategy.Matrix.OS)
 	}
 	if job.TimeoutMinutes != 20 {
@@ -364,15 +364,15 @@ func TestMacOSTestJobsReuseWorkspaceBDBinary(t *testing.T) {
 func TestPRPreflightPlatformsRunsTestScriptPrebuiltBinaryContract(t *testing.T) {
 	workflow := readCIWorkflow(t, "pr.yml")
 	job := workflow.job(t, "pr-preflight-platforms")
-	if job.RunsOn != "${{ matrix.os }}" {
-		t.Errorf("pr-preflight-platforms runs-on = %q, want matrix.os", job.RunsOn)
+	if job.RunsOn != forkMatrixRunner {
+		t.Errorf("pr-preflight-platforms runs-on = %q, want %q", job.RunsOn, forkMatrixRunner)
 	}
 	if job.If != "" || job.TimeoutMinutes != 20 {
 		t.Errorf("pr-preflight-platforms condition/timeout = %q/%d, want unconditional/20",
 			job.If, job.TimeoutMinutes)
 	}
 	if got := job.Strategy.Matrix.OS; !equalStrings(got, []string{"ubuntu-latest", "macos-latest", "windows-latest"}) {
-		t.Errorf("pr-preflight-platforms matrix os = %v, want all three hosted platforms", got)
+		t.Errorf("pr-preflight-platforms matrix os = %v, want all three native platforms", got)
 	}
 
 	const stepName = "Exercise test.sh prebuilt binary path"
@@ -401,7 +401,7 @@ func TestRepositoryTextEOLPolicyWorkflow(t *testing.T) {
 	workflow := readCIWorkflow(t, "pr.yml")
 	job := workflow.job(t, "check-doc-freshness-platforms")
 
-	if want := "${{ matrix.os }}"; job.RunsOn != want {
+	if want := forkMatrixRunner; job.RunsOn != want {
 		t.Errorf("check-doc-freshness-platforms runs-on = %q, want %q", job.RunsOn, want)
 	}
 	wantMatrix := map[string]string{
@@ -617,12 +617,12 @@ func TestGoCacheOwnershipTopology(t *testing.T) {
 		}
 	}
 
-	assertGoCacheWriter(t, workflows["main.yml"], "build-artifacts", "ubuntu-latest", "Save Go module cache", cacheMissCondition(goModuleCacheRestoreID))
-	assertGoCacheWriter(t, workflows["main.yml"], "build-artifacts", "ubuntu-latest", "Save non-race Go build cache", cacheMissCondition(goBuildCacheRestoreID("non-race")))
-	assertGoCacheWriter(t, workflows["main.yml"], "build-embedded", "ubuntu-latest", "Save race Go build cache", cacheMissCondition(goBuildCacheRestoreID("race")))
-	assertGoCacheWriter(t, workflows["main.yml"], "test", "${{ matrix.os }}", "Save Go module cache", failureSurvivingCacheSaveCondition(macOSMatrixCondition, cacheMissCondition(goModuleCacheRestoreID)))
-	assertGoCacheWriter(t, workflows["main.yml"], "test", "${{ matrix.os }}", "Save non-race Go build cache", failureSurvivingCacheSaveCondition(macOSMatrixCondition, cacheMissCondition(goBuildCacheRestoreID("non-race"))))
-	assertGoCacheWriter(t, workflows["main.yml"], "test", "${{ matrix.os }}", "Save race Go build cache", failureSurvivingCacheSaveCondition(macOSMatrixCondition, cacheMissCondition(goBuildCacheRestoreID("race"))))
+	assertGoCacheWriter(t, workflows["main.yml"], "build-artifacts", forkLinuxRunner, "Save Go module cache", cacheMissCondition(goModuleCacheRestoreID))
+	assertGoCacheWriter(t, workflows["main.yml"], "build-artifacts", forkLinuxRunner, "Save non-race Go build cache", cacheMissCondition(goBuildCacheRestoreID("non-race")))
+	assertGoCacheWriter(t, workflows["main.yml"], "build-embedded", forkLinuxRunner, "Save race Go build cache", cacheMissCondition(goBuildCacheRestoreID("race")))
+	assertGoCacheWriter(t, workflows["main.yml"], "test", forkMatrixRunner, "Save Go module cache", failureSurvivingCacheSaveCondition(macOSMatrixCondition, cacheMissCondition(goModuleCacheRestoreID)))
+	assertGoCacheWriter(t, workflows["main.yml"], "test", forkMatrixRunner, "Save non-race Go build cache", failureSurvivingCacheSaveCondition(macOSMatrixCondition, cacheMissCondition(goBuildCacheRestoreID("non-race"))))
+	assertGoCacheWriter(t, workflows["main.yml"], "test", forkMatrixRunner, "Save race Go build cache", failureSurvivingCacheSaveCondition(macOSMatrixCondition, cacheMissCondition(goBuildCacheRestoreID("race"))))
 	assertGoCacheWriter(t, workflows["main.yml"], "test-windows", "windows-latest", "Save Go module cache", cacheMissCondition(goModuleCacheRestoreID))
 	assertGoCacheWriter(t, workflows["main.yml"], "test-windows", "windows-latest", "Save non-race Go build cache", cacheMissCondition(goBuildCacheRestoreID("non-race")))
 	for _, target := range []struct{ workflow, job string }{
@@ -664,8 +664,8 @@ func TestPRRiskGateReachesFullServerDoltStorageSuite(t *testing.T) {
 	workflow := readCIWorkflow(t, "pr-risk.yml")
 	job := workflow.job(t, jobName)
 
-	if job.RunsOn != "ubuntu-latest" {
-		t.Errorf("%s runs-on = %q, want ubuntu-latest", jobName, job.RunsOn)
+	if job.RunsOn != forkLinuxRunner {
+		t.Errorf("%s runs-on = %q, want %q", jobName, job.RunsOn, forkLinuxRunner)
 	}
 	if job.TimeoutMinutes != 20 {
 		t.Errorf("%s timeout = %d minutes, want 20 (matches test-server-storage)", jobName, job.TimeoutMinutes)
@@ -826,7 +826,14 @@ func assertNoUnmanagedGoCacheSteps(t *testing.T, workflows map[string]ciWorkflow
 	}
 }
 
+// Linux routing changes the worker label without changing matrix.os, which
+// still owns native-platform steps and cache-writer conditions. Keep these exact
+// expressions: accepting arbitrary variable routing could move macOS or Windows
+// work to Linux, or route another repository to the fork's worker pool.
 const (
+	forkLinuxRunner  = "${{ github.repository == 'Widal-Inc/beads' && vars.CI_RUNNER || 'ubuntu-latest' }}"
+	forkMatrixRunner = "${{ github.repository == 'Widal-Inc/beads' && matrix.os == 'ubuntu-latest' && vars.CI_RUNNER || matrix.os }}"
+
 	setupGoActionFamily         = "actions/setup-go"
 	setupNodeActionFamily       = "actions/setup-node"
 	cacheMonolithicActionFamily = "actions/cache"

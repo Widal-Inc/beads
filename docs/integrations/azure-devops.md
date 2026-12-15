@@ -3,7 +3,7 @@ title: Azure DevOps (ADO) Integration Configuration
 description: Configuration reference for bd ado sync, which bidirectionally syncs beads issues with Azure DevOps work items
 ---
 
-Last reviewed: 2026-08-07
+Last reviewed: 2026-12-08
 
 Freshness source: `cmd/bd/ado*.go` and `internal/ado/`.
 
@@ -107,7 +107,7 @@ SELECT [System.Id] FROM WorkItems WHERE
 
 ### Priority Mapping
 
-Priority mapping is bidirectional but **lossy for P3/P4**:
+Priority mapping is bidirectional, but ADO's priority field alone cannot distinguish P3 from P4:
 
 | Beads Priority | ADO Priority | Direction | Notes |
 |---|---|---|---|
@@ -115,9 +115,12 @@ Priority mapping is bidirectional but **lossy for P3/P4**:
 | 1 (High) | 2 | ↔ | |
 | 2 (Medium) | 3 | ↔ | Default for unknown values |
 | 3 (Low) | 4 | → | |
-| 4 (Backlog) | 4 | → | **Lossy**: becomes P3 on pull |
+| 4 (Backlog) | 4 | → | Becomes P3 on pull without preserved beads metadata |
 
-> **Note:** Beads P3 and P4 both map to ADO priority 4. On a fresh pull into an empty database, ADO 4 maps back to beads P3. The original priority is not preserved across a full round-trip for P4 issues.
+Beads P3 and P4 both map to ADO priority 4. On a fresh pull without beads
+metadata, ADO 4 maps back to P3. The mapper preserves the original value as
+`beads_priority` metadata and restores it when that metadata is available;
+the ADO priority field itself does not carry the distinction.
 
 For Bug-type work items, ADO also requires a Severity field:
 
@@ -298,6 +301,7 @@ beads stores ADO-specific metadata for round-trip fidelity:
 | `ado.story_points` | Story points estimate |
 | `ado.remaining_work` | Remaining work hours |
 | `ado.severity` | Bug severity value |
+| `beads_priority` | Original beads priority for the P3/P4 mapping, when preserved |
 
 ## Description Conversion
 
@@ -351,7 +355,8 @@ Verify your `ado.type_map.*` config matches the work item types available in you
 bd ado sync --dry-run
 
 # Check current config
-bd config get ado.pat
 bd config get ado.org
 bd config get ado.project
 ```
+
+Check non-secret connection settings when debugging; do not print the PAT.
