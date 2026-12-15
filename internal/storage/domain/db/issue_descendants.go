@@ -127,76 +127,66 @@ func buildDescendantsCTE(rootID string, walkWisps bool, issuePred, wispPred pred
 	}
 	b.WriteString("descendants AS (\n")
 
-	fmt.Fprintf(&b, `    SELECT i.id, 'i' AS src, 'e' AS via
-    FROM issues i
-    JOIN dependencies d ON d.issue_id = i.id
-    WHERE d.type = 'parent-child'
-      AND COALESCE(d.depends_on_issue_id, d.depends_on_wisp_id) = ?
-      %s`, issuePred.snippet)
-	args = append(args, rootID)
-
-	b.WriteString("\n    UNION ALL\n")
-	fmt.Fprintf(&b, `    SELECT i.id, 'i' AS src, 'd' AS via
-    FROM issues i
-    WHERE i.id LIKE CONCAT(?, '.%%')
-      AND i.id NOT IN (SELECT issue_id FROM dependencies WHERE type = 'parent-child')
-      %s`, issuePred.snippet)
-	args = append(args, rootID)
-
-	if walkWisps {
-		b.WriteString("\n    UNION ALL\n")
-		fmt.Fprintf(&b, `    SELECT w.id, 'w' AS src, 'e' AS via
-    FROM wisps w
-    JOIN wisp_dependencies wd ON wd.issue_id = w.id
-    WHERE wd.type = 'parent-child'
-      AND COALESCE(wd.depends_on_issue_id, wd.depends_on_wisp_id) = ?
-      %s`, wispPred.snippet)
-		args = append(args, rootID)
-
-		b.WriteString("\n    UNION ALL\n")
-		fmt.Fprintf(&b, `    SELECT w.id, 'w' AS src, 'd' AS via
-    FROM wisps w
-    WHERE w.id LIKE CONCAT(?, '.%%')
-      AND w.id NOT IN (SELECT issue_id FROM wisp_dependencies WHERE type = 'parent-child')
-      %s`, wispPred.snippet)
-		args = append(args, rootID)
+	// Edge members follow the typed-target lookup pattern from upstream #6130.
+	// This walk deliberately excludes external targets, as it did before.
+	type tier struct {
+		table, deps, alias, depAlias, src string
+		pred                              predBundle
 	}
-
-	b.WriteString("\n    UNION ALL\n")
-
-	fmt.Fprintf(&b, `    SELECT i.id, 'i' AS src, 'e' AS via
-    FROM issues i
-    JOIN dependencies d ON d.issue_id = i.id
-    JOIN descendants p ON COALESCE(d.depends_on_issue_id, d.depends_on_wisp_id) = p.id
-    WHERE d.type = 'parent-child'
-      %s`, issuePred.snippet)
-
-	b.WriteString("\n    UNION ALL\n")
-	fmt.Fprintf(&b, `    SELECT i.id, 'i' AS src, 'd' AS via
-    FROM issues i
-    JOIN descendants p ON i.id LIKE CONCAT(p.id, '.%%')
-    WHERE p.via = 'e'
-      AND i.id NOT IN (SELECT issue_id FROM dependencies WHERE type = 'parent-child')
-      %s`, issuePred.snippet)
-
+	tiers := []tier{{"issues", "dependencies", "i", "d", "i", issuePred}}
 	if walkWisps {
-		b.WriteString("\n    UNION ALL\n")
-		fmt.Fprintf(&b, `    SELECT w.id, 'w' AS src, 'e' AS via
-    FROM wisps w
-    JOIN wisp_dependencies wd ON wd.issue_id = w.id
-    JOIN descendants p ON COALESCE(wd.depends_on_issue_id, wd.depends_on_wisp_id) = p.id
-    WHERE wd.type = 'parent-child'
-      %s`, wispPred.snippet)
-
-		b.WriteString("\n    UNION ALL\n")
-		fmt.Fprintf(&b, `    SELECT w.id, 'w' AS src, 'd' AS via
-    FROM wisps w
-    JOIN descendants p ON w.id LIKE CONCAT(p.id, '.%%')
-    WHERE p.via = 'e'
-      AND w.id NOT IN (SELECT issue_id FROM wisp_dependencies WHERE type = 'parent-child')
-      %s`, wispPred.snippet)
+		tiers = append(tiers, tier{"wisps", "wisp_dependencies", "w", "wd", "w", wispPred})
 	}
-
+	first := true
+	member := func(q string) {
+		if !first {
+			b.WriteString("\n    UNION ALL\n")
+		}
+		first = false
+		b.WriteString(q)
+	}
+	for _, recursive := range []bool{false, true} {
+		for _, t := range tiers {
+			for n, col := range []string{"depends_on_issue_id", "depends_on_wisp_id"} {
+				guard := ""
+				if n > 0 {
+					guard = " AND " + t.depAlias + ".depends_on_issue_id IS NULL"
+				}
+				if recursive {
+					member(fmt.Sprintf(`    SELECT /*+ JOIN_ORDER(p,%s,%s) LOOKUP_JOIN(p,%s) LOOKUP_JOIN(%s,%s) */ %s.id, '%s' AS src, 'e' AS via
+    FROM descendants p
+    JOIN %s %s ON %s.%s = p.id AND %s.type = 'parent-child'%s
+    JOIN %s %s ON %s.issue_id = %s.id
+    WHERE 1 = 1 %s`, t.depAlias, t.alias, t.depAlias, t.depAlias, t.alias,
+						t.alias, t.src, t.deps, t.depAlias, t.depAlias, col, t.depAlias, guard,
+						t.table, t.alias, t.depAlias, t.alias, t.pred.snippet))
+				} else {
+					member(fmt.Sprintf(`    SELECT %s.id, '%s' AS src, 'e' AS via
+    FROM %s %s
+    JOIN %s %s ON %s.issue_id = %s.id
+    WHERE %s.type = 'parent-child' AND %s.%s = ?%s %s`,
+						t.alias, t.src, t.table, t.alias, t.deps, t.depAlias, t.depAlias, t.alias,
+						t.depAlias, t.depAlias, col, guard, t.pred.snippet))
+					args = append(args, rootID)
+				}
+			}
+			if recursive {
+				member(fmt.Sprintf(`    SELECT %s.id, '%s' AS src, 'd' AS via
+    FROM %s %s
+    JOIN descendants p ON %s.id LIKE CONCAT(p.id, '.%%')
+    WHERE p.via = 'e'
+      AND %s.id NOT IN (SELECT issue_id FROM %s WHERE type = 'parent-child')
+      %s`, t.alias, t.src, t.table, t.alias, t.alias, t.alias, t.deps, t.pred.snippet))
+			} else {
+				member(fmt.Sprintf(`    SELECT %s.id, '%s' AS src, 'd' AS via
+    FROM %s %s
+    WHERE %s.id LIKE CONCAT(?, '.%%')
+      AND %s.id NOT IN (SELECT issue_id FROM %s WHERE type = 'parent-child')
+      %s`, t.alias, t.src, t.table, t.alias, t.alias, t.alias, t.deps, t.pred.snippet))
+				args = append(args, rootID)
+			}
+		}
+	}
 	b.WriteString("\n)\nSELECT id, src FROM descendants\n")
 	return b.String(), args
 }
