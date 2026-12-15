@@ -155,7 +155,9 @@ VALUES (?, ?, ?, 'bd-t9ovd', ?, ?, ?)`, s.seq, s.ts, s.op, s.issueJSON, s.depJSO
 // migration is free: on a workspace that never met the fork lineage, 0023's
 // first run must change nothing. SHOW CREATE TABLE before and after is the
 // whole assertion — it carries the column types, the index set, and their
-// order, so any DDL that fired would show up in it.
+// order, so any DDL that fired would show up in it. Stop immediately after
+// 0023: later migrations and the root metadata extension may legitimately
+// change those tables, and must not be attributed to 0023.
 func TestEmbeddedIgnoredMigration0023NoopsOnHealthyWorkspace(t *testing.T) {
 	requireEmbedded(t)
 	ctx := t.Context()
@@ -168,15 +170,41 @@ func TestEmbeddedIgnoredMigration0023NoopsOnHealthyWorkspace(t *testing.T) {
 		before[table] = showCreateTable(t, ctx, conn, table)
 	}
 
-	if _, err := schema.MigrateUp(ctx, conn); err != nil {
-		t.Fatalf("MigrateUp on healthy workspace: %v", err)
+	stopAfter0023 := errors.New("test: stop immediately after ignored migration 0023")
+	restore := schema.SetMigrateStepFaultHookForTest(func(ctx context.Context, db schema.DBConn, version int) error {
+		if version != migration0023Version {
+			return nil
+		}
+		if v, err := schema.CurrentVersion(ctx, db); err != nil || v != schema.LatestVersion() {
+			return nil
+		}
+		return stopAfter0023
+	})
+	defer restore()
+	_, err := schema.MigrateUp(ctx, conn)
+	restore()
+	if !errors.Is(err, stopAfter0023) {
+		t.Fatalf("healthy MigrateUp = %v, want injected stop after migration 0023", err)
 	}
-	requireIgnoredCursorAtLatest(t, ctx, conn)
+	if got := scalarInt(t, ctx, conn, "SELECT COALESCE(MAX(version), 0) FROM ignored_schema_migrations"); got != migration0023Version {
+		t.Fatalf("ignored cursor = %d, want %d before checking 0023's no-op", got, migration0023Version)
+	}
 
 	for _, table := range tables {
 		if after := showCreateTable(t, ctx, conn, table); after != before[table] {
 			t.Errorf("0023 changed %s on a healthy workspace:\nbefore:\n%s\nafter:\n%s", table, before[table], after)
 		}
+	}
+
+	// Resume the same workspace through the remaining migrations. The release
+	// extension must still install its generated column and index in both tiers.
+	if _, err := schema.MigrateUp(ctx, conn); err != nil {
+		t.Fatalf("resume healthy MigrateUp: %v", err)
+	}
+	requireIgnoredCursorAtLatest(t, ctx, conn)
+	for _, table := range []string{"issues", "wisps"} {
+		requireColumnCount(t, ctx, conn, table, "metadata_root_bead_id", 1)
+		requireIndex(t, ctx, conn, table, "idx_"+table+"_root_metadata", 1)
 	}
 }
 
