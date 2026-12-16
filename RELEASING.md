@@ -177,6 +177,22 @@ goreleaser build --snapshot --clean
 A failure here costs a rebase. The same failure after the tag is pushed costs
 the tag.
 
+For the fork's candidate preparation PR, `fork-candidate-validation.yml`
+provides a nonpublishing pre-tag route on the existing Linux and macOS runners.
+It builds and inspects all eight snapshot targets and exercises the archived
+Linux amd64 and Darwin arm64 binaries in disposable fixtures. The authenticated
+PR event supplies the exact head source before merge and the actual merge
+commit after merge; recipe equality and the reviewed ancestor are checked and
+recorded with artifact checksums and build metadata. A head validation does
+not certify the merged source: the merged commit must pass its own run before
+any later tag. Other native platforms remain untested by this route.
+
+These Actions artifacts are snapshots, not published release bytes. Source CI,
+independent review, release tests, publication authority and verification of
+the eventual published archives remain separate requirements. The snapshot
+tool is pinned; the release action still resolves its configured v2 range, so
+record its actual version and repeat affected validation before publication.
+
 ## 1. Prepare Release
 
 > The snippets below say `main` where they mean "the branch you are releasing
