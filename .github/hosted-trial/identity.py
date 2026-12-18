@@ -33,6 +33,7 @@ def pin(event, env, checkout, *, workflow=WORKFLOW, windows_jobs=(WINDOWS,)):
             number == pr["number"] and pr["draft"] is False, "ineligible PR")
     if workflow == NATIVE_WORKFLOW:
         require(event["action"] == "ready_for_review", "event action")
+        require(env.get("GITHUB_RUN_NUMBER") == "1", "workflow run number")
         require(env["GITHUB_TRIGGERING_ACTOR"] == env["GITHUB_ACTOR"], "triggering actor")
     else:
         require(workflow == WORKFLOW and event["action"] in ("opened", "synchronize", "reopened"),

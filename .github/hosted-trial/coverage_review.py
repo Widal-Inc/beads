@@ -14,8 +14,8 @@ PR = "7736f3509d664695d5510b590483341497094e7244502c3a5d9e3ba0dde4035d"
 # Pins in the protected verifier, independent of the PR and collector inputs.
 SOURCES = {
     ".github/hosted-trial/workflow.yml": TRIAL,
-    ".github/hosted-trial/identity.py": "9b0bb92ff4cc26251a4a012c7530b78877f95da0d12df643aa62f102e6684b77",
-    ".github/hosted-trial/run.py": "86485333b50b03179a11e20c4c4030d1b3326d0d8a2b1e955585880cfea7c677",
+    ".github/hosted-trial/identity.py": "1104806b0e8db72d6b8397dd9ade9752b9c13df8e1b67b2e3bae0f73cfe83444",
+    ".github/hosted-trial/run.py": "68adbf0574ab39b910aa9277ba48dc0e4eb7ddb0a56f0ef7a3587ec6815dc8af",
     ".github/hosted-trial/verify.py": "a2dc3527dc998a2ce02524d5f6084614623ed36206fd50f4e4cc32b99de3fcc6",
     ".github/hosted-trial/setup.sh": "bdddfe64a881e363e6c7fae1e070c5e1020cc81aa9a7a71a3977b044bf5ad484",
     ".github/workflows/pr.yml": PR,

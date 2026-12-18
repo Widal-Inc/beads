@@ -14,7 +14,7 @@ env:
   PYTHONDONTWRITEBYTECODE: '1'
 jobs:
   preflight:
-    if: github.run_attempt == '1' && github.triggering_actor == github.actor && github.event.action == 'ready_for_review' && github.actor == github.event.sender.login && github.event.number == github.event.pull_request.number && github.event.pull_request.base.repo.private == false && github.event.pull_request.head.repo.private == false && github.event_name == 'pull_request' && github.repository == 'Widal-Inc/beads' && github.repository_id == '1478909940' && github.event.repository.private == false && github.event.pull_request.base.repo.id == 1478909940 && github.event.pull_request.head.repo.id == 1478909940 && github.event.pull_request.base.repo.full_name == 'Widal-Inc/beads' && github.event.pull_request.head.repo.full_name == 'Widal-Inc/beads' && github.event.pull_request.number != 9 && !github.event.pull_request.draft && github.event.sender.type == 'User' && github.event.pull_request.user.type == 'User' && github.actor != 'dependabot[bot]' && vars.NATIVE_CI_PR_BASE_HEAD == format('{0}:{1}:{2}', github.event.number, github.event.pull_request.base.sha, github.event.pull_request.head.sha)
+    if: github.run_number == '1' && github.run_attempt == '1' && github.triggering_actor == github.actor && github.event.action == 'ready_for_review' && github.actor == github.event.sender.login && github.event.number == github.event.pull_request.number && github.event.pull_request.base.repo.private == false && github.event.pull_request.head.repo.private == false && github.event_name == 'pull_request' && github.repository == 'Widal-Inc/beads' && github.repository_id == '1478909940' && github.event.repository.private == false && github.event.pull_request.base.repo.id == 1478909940 && github.event.pull_request.head.repo.id == 1478909940 && github.event.pull_request.base.repo.full_name == 'Widal-Inc/beads' && github.event.pull_request.head.repo.full_name == 'Widal-Inc/beads' && github.event.pull_request.number != 9 && !github.event.pull_request.draft && github.event.sender.type == 'User' && github.event.pull_request.user.type == 'User' && github.actor != 'dependabot[bot]' && vars.NATIVE_CI_PR_BASE_HEAD == format('{0}:{1}:{2}', github.event.number, github.event.pull_request.base.sha, github.event.pull_request.head.sha)
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     outputs:
@@ -44,7 +44,7 @@ jobs:
     name: Native observation / preflight
   test:
     needs: preflight
-    if: github.run_attempt == '1' && github.triggering_actor == github.actor && needs.preflight.result == 'success' && needs.preflight.outputs.pin != ''
+    if: github.run_number == '1' && github.run_attempt == '1' && github.triggering_actor == github.actor && needs.preflight.result == 'success' && needs.preflight.outputs.pin != ''
     runs-on: ubuntu-24.04
     timeout-minutes: 240
     env:
@@ -70,18 +70,31 @@ jobs:
         path: ${{ runner.temp }}/hosted/bd-artifacts/
         retention-days: 1
         if-no-files-found: error
+    - id: report
+      if: ${{ !cancelled() && steps.identity.outcome == 'success' }}
+      env:
+        NATIVE_STEPS: '{"step0": "${{ steps.step0.outcome }}", "identity": "${{ steps.identity.outcome }}", "probe": "${{ steps.probe.outcome }}", "step3": "${{ steps.step3.outcome }}", "execute": "${{ steps.execute.outcome }}", "package": "${{ steps.package.outcome }}"}'
+      run: python3 .github/hosted-trial/native.py report
+    - id: evidence
+      if: ${{ !cancelled() && steps.report.outcome == 'success' }}
+      uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+      with:
+        name: native-cases-${{ github.run_id }}-${{ github.run_attempt }}-test
+        path: ${{ runner.temp }}/native-cases.json
+        retention-days: 1
+        if-no-files-found: error
     - name: Require every step
       shell: python
       env:
-        OUTCOMES: ${{ steps.step0.outcome }} ${{ steps.identity.outcome }} ${{ steps.probe.outcome }} ${{ steps.step3.outcome }} ${{ steps.execute.outcome }} ${{ steps.package.outcome }}
+        OUTCOMES: ${{ steps.step0.outcome }} ${{ steps.identity.outcome }} ${{ steps.probe.outcome }} ${{ steps.step3.outcome }} ${{ steps.execute.outcome }} ${{ steps.package.outcome }} ${{ steps.report.outcome }} ${{ steps.evidence.outcome }}
       run: |
         import os
-        if os.environ["OUTCOMES"].split(" ") != ["success"] * 6:
+        if os.environ["OUTCOMES"].split(" ") != ["success"] * 8:
             raise SystemExit("Incomplete native execution")
     name: Native observation / test
   pure:
     needs: preflight
-    if: github.run_attempt == '1' && github.triggering_actor == github.actor && needs.preflight.result == 'success' && needs.preflight.outputs.pin != ''
+    if: github.run_number == '1' && github.run_attempt == '1' && github.triggering_actor == github.actor && needs.preflight.result == 'success' && needs.preflight.outputs.pin != ''
     runs-on: ubuntu-24.04
     timeout-minutes: 240
     env:
@@ -106,18 +119,31 @@ jobs:
     - id: execute
       timeout-minutes: 195
       run: python3 .github/hosted-trial/native.py execute
+    - id: report
+      if: ${{ !cancelled() && steps.identity.outcome == 'success' }}
+      env:
+        NATIVE_STEPS: '{"step0": "${{ steps.step0.outcome }}", "identity": "${{ steps.identity.outcome }}", "probe": "${{ steps.probe.outcome }}", "step3": "${{ steps.step3.outcome }}", "step4": "${{ steps.step4.outcome }}", "execute": "${{ steps.execute.outcome }}"}'
+      run: python3 .github/hosted-trial/native.py report
+    - id: evidence
+      if: ${{ !cancelled() && steps.report.outcome == 'success' }}
+      uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+      with:
+        name: native-cases-${{ github.run_id }}-${{ github.run_attempt }}-pure
+        path: ${{ runner.temp }}/native-cases.json
+        retention-days: 1
+        if-no-files-found: error
     - name: Require every step
       shell: python
       env:
-        OUTCOMES: ${{ steps.step0.outcome }} ${{ steps.identity.outcome }} ${{ steps.probe.outcome }} ${{ steps.step3.outcome }} ${{ steps.step4.outcome }} ${{ steps.execute.outcome }}
+        OUTCOMES: ${{ steps.step0.outcome }} ${{ steps.identity.outcome }} ${{ steps.probe.outcome }} ${{ steps.step3.outcome }} ${{ steps.step4.outcome }} ${{ steps.execute.outcome }} ${{ steps.report.outcome }} ${{ steps.evidence.outcome }}
       run: |
         import os
-        if os.environ["OUTCOMES"].split(" ") != ["success"] * 6:
+        if os.environ["OUTCOMES"].split(" ") != ["success"] * 8:
             raise SystemExit("Incomplete native execution")
     name: Native observation / pure
   release-cross:
     needs: preflight
-    if: github.run_attempt == '1' && github.triggering_actor == github.actor && needs.preflight.result == 'success' && needs.preflight.outputs.pin != ''
+    if: github.run_number == '1' && github.run_attempt == '1' && github.triggering_actor == github.actor && needs.preflight.result == 'success' && needs.preflight.outputs.pin != ''
     runs-on: ubuntu-24.04
     timeout-minutes: 240
     env:
@@ -130,18 +156,31 @@ jobs:
     - id: execute
       timeout-minutes: 195
       run: python3 .github/hosted-trial/native.py execute
+    - id: report
+      if: ${{ !cancelled() && steps.identity.outcome == 'success' }}
+      env:
+        NATIVE_STEPS: '{"step0": "${{ steps.step0.outcome }}", "identity": "${{ steps.identity.outcome }}", "probe": "${{ steps.probe.outcome }}", "execute": "${{ steps.execute.outcome }}"}'
+      run: python3 .github/hosted-trial/native.py report
+    - id: evidence
+      if: ${{ !cancelled() && steps.report.outcome == 'success' }}
+      uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+      with:
+        name: native-cases-${{ github.run_id }}-${{ github.run_attempt }}-release-cross
+        path: ${{ runner.temp }}/native-cases.json
+        retention-days: 1
+        if-no-files-found: error
     - name: Require every step
       shell: python
       env:
-        OUTCOMES: ${{ steps.step0.outcome }} ${{ steps.identity.outcome }} ${{ steps.probe.outcome }} ${{ steps.execute.outcome }}
+        OUTCOMES: ${{ steps.step0.outcome }} ${{ steps.identity.outcome }} ${{ steps.probe.outcome }} ${{ steps.execute.outcome }} ${{ steps.report.outcome }} ${{ steps.evidence.outcome }}
       run: |
         import os
-        if os.environ["OUTCOMES"].split(" ") != ["success"] * 4:
+        if os.environ["OUTCOMES"].split(" ") != ["success"] * 6:
             raise SystemExit("Incomplete native execution")
     name: Native observation / release-cross
   embedded:
     needs: preflight
-    if: github.run_attempt == '1' && github.triggering_actor == github.actor && needs.preflight.result == 'success' && needs.preflight.outputs.pin != ''
+    if: github.run_number == '1' && github.run_attempt == '1' && github.triggering_actor == github.actor && needs.preflight.result == 'success' && needs.preflight.outputs.pin != ''
     runs-on: ubuntu-24.04
     timeout-minutes: 330
     env:
@@ -154,18 +193,31 @@ jobs:
     - id: execute
       timeout-minutes: 290
       run: python3 .github/hosted-trial/native.py execute
+    - id: report
+      if: ${{ !cancelled() && steps.identity.outcome == 'success' }}
+      env:
+        NATIVE_STEPS: '{"step0": "${{ steps.step0.outcome }}", "identity": "${{ steps.identity.outcome }}", "probe": "${{ steps.probe.outcome }}", "execute": "${{ steps.execute.outcome }}"}'
+      run: python3 .github/hosted-trial/native.py report
+    - id: evidence
+      if: ${{ !cancelled() && steps.report.outcome == 'success' }}
+      uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+      with:
+        name: native-cases-${{ github.run_id }}-${{ github.run_attempt }}-embedded
+        path: ${{ runner.temp }}/native-cases.json
+        retention-days: 1
+        if-no-files-found: error
     - name: Require every step
       shell: python
       env:
-        OUTCOMES: ${{ steps.step0.outcome }} ${{ steps.identity.outcome }} ${{ steps.probe.outcome }} ${{ steps.execute.outcome }}
+        OUTCOMES: ${{ steps.step0.outcome }} ${{ steps.identity.outcome }} ${{ steps.probe.outcome }} ${{ steps.execute.outcome }} ${{ steps.report.outcome }} ${{ steps.evidence.outcome }}
       run: |
         import os
-        if os.environ["OUTCOMES"].split(" ") != ["success"] * 4:
+        if os.environ["OUTCOMES"].split(" ") != ["success"] * 6:
             raise SystemExit("Incomplete native execution")
     name: Native observation / embedded
   integration:
     needs: preflight
-    if: github.run_attempt == '1' && github.triggering_actor == github.actor && needs.preflight.result == 'success' && needs.preflight.outputs.pin != ''
+    if: github.run_number == '1' && github.run_attempt == '1' && github.triggering_actor == github.actor && needs.preflight.result == 'success' && needs.preflight.outputs.pin != ''
     runs-on: ubuntu-24.04
     timeout-minutes: 240
     env:
@@ -178,18 +230,31 @@ jobs:
     - id: execute
       timeout-minutes: 195
       run: python3 .github/hosted-trial/native.py execute
+    - id: report
+      if: ${{ !cancelled() && steps.identity.outcome == 'success' }}
+      env:
+        NATIVE_STEPS: '{"step0": "${{ steps.step0.outcome }}", "identity": "${{ steps.identity.outcome }}", "probe": "${{ steps.probe.outcome }}", "execute": "${{ steps.execute.outcome }}"}'
+      run: python3 .github/hosted-trial/native.py report
+    - id: evidence
+      if: ${{ !cancelled() && steps.report.outcome == 'success' }}
+      uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+      with:
+        name: native-cases-${{ github.run_id }}-${{ github.run_attempt }}-integration
+        path: ${{ runner.temp }}/native-cases.json
+        retention-days: 1
+        if-no-files-found: error
     - name: Require every step
       shell: python
       env:
-        OUTCOMES: ${{ steps.step0.outcome }} ${{ steps.identity.outcome }} ${{ steps.probe.outcome }} ${{ steps.execute.outcome }}
+        OUTCOMES: ${{ steps.step0.outcome }} ${{ steps.identity.outcome }} ${{ steps.probe.outcome }} ${{ steps.execute.outcome }} ${{ steps.report.outcome }} ${{ steps.evidence.outcome }}
       run: |
         import os
-        if os.environ["OUTCOMES"].split(" ") != ["success"] * 4:
+        if os.environ["OUTCOMES"].split(" ") != ["success"] * 6:
             raise SystemExit("Incomplete native execution")
     name: Native observation / integration
   doltserver:
     needs: preflight
-    if: github.run_attempt == '1' && github.triggering_actor == github.actor && needs.preflight.result == 'success' && needs.preflight.outputs.pin != ''
+    if: github.run_number == '1' && github.run_attempt == '1' && github.triggering_actor == github.actor && needs.preflight.result == 'success' && needs.preflight.outputs.pin != ''
     runs-on: ubuntu-24.04
     timeout-minutes: 240
     env:
@@ -202,18 +267,31 @@ jobs:
     - id: execute
       timeout-minutes: 195
       run: python3 .github/hosted-trial/native.py execute
+    - id: report
+      if: ${{ !cancelled() && steps.identity.outcome == 'success' }}
+      env:
+        NATIVE_STEPS: '{"step0": "${{ steps.step0.outcome }}", "identity": "${{ steps.identity.outcome }}", "probe": "${{ steps.probe.outcome }}", "execute": "${{ steps.execute.outcome }}"}'
+      run: python3 .github/hosted-trial/native.py report
+    - id: evidence
+      if: ${{ !cancelled() && steps.report.outcome == 'success' }}
+      uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+      with:
+        name: native-cases-${{ github.run_id }}-${{ github.run_attempt }}-doltserver
+        path: ${{ runner.temp }}/native-cases.json
+        retention-days: 1
+        if-no-files-found: error
     - name: Require every step
       shell: python
       env:
-        OUTCOMES: ${{ steps.step0.outcome }} ${{ steps.identity.outcome }} ${{ steps.probe.outcome }} ${{ steps.execute.outcome }}
+        OUTCOMES: ${{ steps.step0.outcome }} ${{ steps.identity.outcome }} ${{ steps.probe.outcome }} ${{ steps.execute.outcome }} ${{ steps.report.outcome }} ${{ steps.evidence.outcome }}
       run: |
         import os
-        if os.environ["OUTCOMES"].split(" ") != ["success"] * 4:
+        if os.environ["OUTCOMES"].split(" ") != ["success"] * 6:
             raise SystemExit("Incomplete native execution")
     name: Native observation / doltserver
   proxied:
     needs: preflight
-    if: github.run_attempt == '1' && github.triggering_actor == github.actor && needs.preflight.result == 'success' && needs.preflight.outputs.pin != ''
+    if: github.run_number == '1' && github.run_attempt == '1' && github.triggering_actor == github.actor && needs.preflight.result == 'success' && needs.preflight.outputs.pin != ''
     runs-on: ubuntu-24.04
     timeout-minutes: 330
     env:
@@ -226,18 +304,31 @@ jobs:
     - id: execute
       timeout-minutes: 290
       run: python3 .github/hosted-trial/native.py execute
+    - id: report
+      if: ${{ !cancelled() && steps.identity.outcome == 'success' }}
+      env:
+        NATIVE_STEPS: '{"step0": "${{ steps.step0.outcome }}", "identity": "${{ steps.identity.outcome }}", "probe": "${{ steps.probe.outcome }}", "execute": "${{ steps.execute.outcome }}"}'
+      run: python3 .github/hosted-trial/native.py report
+    - id: evidence
+      if: ${{ !cancelled() && steps.report.outcome == 'success' }}
+      uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+      with:
+        name: native-cases-${{ github.run_id }}-${{ github.run_attempt }}-proxied
+        path: ${{ runner.temp }}/native-cases.json
+        retention-days: 1
+        if-no-files-found: error
     - name: Require every step
       shell: python
       env:
-        OUTCOMES: ${{ steps.step0.outcome }} ${{ steps.identity.outcome }} ${{ steps.probe.outcome }} ${{ steps.execute.outcome }}
+        OUTCOMES: ${{ steps.step0.outcome }} ${{ steps.identity.outcome }} ${{ steps.probe.outcome }} ${{ steps.execute.outcome }} ${{ steps.report.outcome }} ${{ steps.evidence.outcome }}
       run: |
         import os
-        if os.environ["OUTCOMES"].split(" ") != ["success"] * 4:
+        if os.environ["OUTCOMES"].split(" ") != ["success"] * 6:
             raise SystemExit("Incomplete native execution")
     name: Native observation / proxied
   server-storage:
     needs: preflight
-    if: github.run_attempt == '1' && github.triggering_actor == github.actor && needs.preflight.result == 'success' && needs.preflight.outputs.pin != ''
+    if: github.run_number == '1' && github.run_attempt == '1' && github.triggering_actor == github.actor && needs.preflight.result == 'success' && needs.preflight.outputs.pin != ''
     runs-on: ubuntu-24.04
     timeout-minutes: 240
     env:
@@ -250,18 +341,31 @@ jobs:
     - id: execute
       timeout-minutes: 195
       run: python3 .github/hosted-trial/native.py execute
+    - id: report
+      if: ${{ !cancelled() && steps.identity.outcome == 'success' }}
+      env:
+        NATIVE_STEPS: '{"step0": "${{ steps.step0.outcome }}", "identity": "${{ steps.identity.outcome }}", "probe": "${{ steps.probe.outcome }}", "execute": "${{ steps.execute.outcome }}"}'
+      run: python3 .github/hosted-trial/native.py report
+    - id: evidence
+      if: ${{ !cancelled() && steps.report.outcome == 'success' }}
+      uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+      with:
+        name: native-cases-${{ github.run_id }}-${{ github.run_attempt }}-server-storage
+        path: ${{ runner.temp }}/native-cases.json
+        retention-days: 1
+        if-no-files-found: error
     - name: Require every step
       shell: python
       env:
-        OUTCOMES: ${{ steps.step0.outcome }} ${{ steps.identity.outcome }} ${{ steps.probe.outcome }} ${{ steps.execute.outcome }}
+        OUTCOMES: ${{ steps.step0.outcome }} ${{ steps.identity.outcome }} ${{ steps.probe.outcome }} ${{ steps.execute.outcome }} ${{ steps.report.outcome }} ${{ steps.evidence.outcome }}
       run: |
         import os
-        if os.environ["OUTCOMES"].split(" ") != ["success"] * 4:
+        if os.environ["OUTCOMES"].split(" ") != ["success"] * 6:
             raise SystemExit("Incomplete native execution")
     name: Native observation / server-storage
   cmd-dolt:
     needs: preflight
-    if: github.run_attempt == '1' && github.triggering_actor == github.actor && needs.preflight.result == 'success' && needs.preflight.outputs.pin != ''
+    if: github.run_number == '1' && github.run_attempt == '1' && github.triggering_actor == github.actor && needs.preflight.result == 'success' && needs.preflight.outputs.pin != ''
     runs-on: ubuntu-24.04
     timeout-minutes: 240
     env:
@@ -274,18 +378,31 @@ jobs:
     - id: execute
       timeout-minutes: 195
       run: python3 .github/hosted-trial/native.py execute
+    - id: report
+      if: ${{ !cancelled() && steps.identity.outcome == 'success' }}
+      env:
+        NATIVE_STEPS: '{"step0": "${{ steps.step0.outcome }}", "identity": "${{ steps.identity.outcome }}", "probe": "${{ steps.probe.outcome }}", "execute": "${{ steps.execute.outcome }}"}'
+      run: python3 .github/hosted-trial/native.py report
+    - id: evidence
+      if: ${{ !cancelled() && steps.report.outcome == 'success' }}
+      uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+      with:
+        name: native-cases-${{ github.run_id }}-${{ github.run_attempt }}-cmd-dolt
+        path: ${{ runner.temp }}/native-cases.json
+        retention-days: 1
+        if-no-files-found: error
     - name: Require every step
       shell: python
       env:
-        OUTCOMES: ${{ steps.step0.outcome }} ${{ steps.identity.outcome }} ${{ steps.probe.outcome }} ${{ steps.execute.outcome }}
+        OUTCOMES: ${{ steps.step0.outcome }} ${{ steps.identity.outcome }} ${{ steps.probe.outcome }} ${{ steps.execute.outcome }} ${{ steps.report.outcome }} ${{ steps.evidence.outcome }}
       run: |
         import os
-        if os.environ["OUTCOMES"].split(" ") != ["success"] * 4:
+        if os.environ["OUTCOMES"].split(" ") != ["success"] * 6:
             raise SystemExit("Incomplete native execution")
     name: Native observation / cmd-dolt
   package-mcp:
     needs: preflight
-    if: github.run_attempt == '1' && github.triggering_actor == github.actor && needs.preflight.result == 'success' && needs.preflight.outputs.pin != ''
+    if: github.run_number == '1' && github.run_attempt == '1' && github.triggering_actor == github.actor && needs.preflight.result == 'success' && needs.preflight.outputs.pin != ''
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     env:
@@ -309,18 +426,31 @@ jobs:
     - id: execute
       timeout-minutes: 70
       run: python3 .github/hosted-trial/native.py execute
+    - id: report
+      if: ${{ !cancelled() && steps.identity.outcome == 'success' }}
+      env:
+        NATIVE_STEPS: '{"step0": "${{ steps.step0.outcome }}", "identity": "${{ steps.identity.outcome }}", "probe": "${{ steps.probe.outcome }}", "step3": "${{ steps.step3.outcome }}", "step4": "${{ steps.step4.outcome }}", "execute": "${{ steps.execute.outcome }}"}'
+      run: python3 .github/hosted-trial/native.py report
+    - id: evidence
+      if: ${{ !cancelled() && steps.report.outcome == 'success' }}
+      uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+      with:
+        name: native-cases-${{ github.run_id }}-${{ github.run_attempt }}-package-mcp
+        path: ${{ runner.temp }}/native-cases.json
+        retention-days: 1
+        if-no-files-found: error
     - name: Require every step
       shell: python
       env:
-        OUTCOMES: ${{ steps.step0.outcome }} ${{ steps.identity.outcome }} ${{ steps.probe.outcome }} ${{ steps.step3.outcome }} ${{ steps.step4.outcome }} ${{ steps.execute.outcome }}
+        OUTCOMES: ${{ steps.step0.outcome }} ${{ steps.identity.outcome }} ${{ steps.probe.outcome }} ${{ steps.step3.outcome }} ${{ steps.step4.outcome }} ${{ steps.execute.outcome }} ${{ steps.report.outcome }} ${{ steps.evidence.outcome }}
       run: |
         import os
-        if os.environ["OUTCOMES"].split(" ") != ["success"] * 6:
+        if os.environ["OUTCOMES"].split(" ") != ["success"] * 8:
             raise SystemExit("Incomplete native execution")
     name: Native observation / package-mcp
   package-npm:
     needs: preflight
-    if: github.run_attempt == '1' && github.triggering_actor == github.actor && needs.preflight.result == 'success' && needs.preflight.outputs.pin != ''
+    if: github.run_number == '1' && github.run_attempt == '1' && github.triggering_actor == github.actor && needs.preflight.result == 'success' && needs.preflight.outputs.pin != ''
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     env:
@@ -345,18 +475,31 @@ jobs:
     - id: execute
       timeout-minutes: 70
       run: python3 .github/hosted-trial/native.py execute
+    - id: report
+      if: ${{ !cancelled() && steps.identity.outcome == 'success' }}
+      env:
+        NATIVE_STEPS: '{"step0": "${{ steps.step0.outcome }}", "identity": "${{ steps.identity.outcome }}", "probe": "${{ steps.probe.outcome }}", "step3": "${{ steps.step3.outcome }}", "step4": "${{ steps.step4.outcome }}", "execute": "${{ steps.execute.outcome }}"}'
+      run: python3 .github/hosted-trial/native.py report
+    - id: evidence
+      if: ${{ !cancelled() && steps.report.outcome == 'success' }}
+      uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+      with:
+        name: native-cases-${{ github.run_id }}-${{ github.run_attempt }}-package-npm
+        path: ${{ runner.temp }}/native-cases.json
+        retention-days: 1
+        if-no-files-found: error
     - name: Require every step
       shell: python
       env:
-        OUTCOMES: ${{ steps.step0.outcome }} ${{ steps.identity.outcome }} ${{ steps.probe.outcome }} ${{ steps.step3.outcome }} ${{ steps.step4.outcome }} ${{ steps.execute.outcome }}
+        OUTCOMES: ${{ steps.step0.outcome }} ${{ steps.identity.outcome }} ${{ steps.probe.outcome }} ${{ steps.step3.outcome }} ${{ steps.step4.outcome }} ${{ steps.execute.outcome }} ${{ steps.report.outcome }} ${{ steps.evidence.outcome }}
       run: |
         import os
-        if os.environ["OUTCOMES"].split(" ") != ["success"] * 6:
+        if os.environ["OUTCOMES"].split(" ") != ["success"] * 8:
             raise SystemExit("Incomplete native execution")
     name: Native observation / package-npm
   windows-versioncontrolops:
     needs: preflight
-    if: github.run_attempt == '1' && github.triggering_actor == github.actor && needs.preflight.result == 'success' && needs.preflight.outputs.pin != ''
+    if: github.run_number == '1' && github.run_attempt == '1' && github.triggering_actor == github.actor && needs.preflight.result == 'success' && needs.preflight.outputs.pin != ''
     runs-on: windows-latest
     timeout-minutes: 30
     env:
@@ -376,18 +519,31 @@ jobs:
       run: python .github/hosted-trial/native.py execute
       env:
         CGO_ENABLED: '0'
+    - id: report
+      if: ${{ !cancelled() && steps.identity.outcome == 'success' }}
+      env:
+        NATIVE_STEPS: '{"step0": "${{ steps.step0.outcome }}", "identity": "${{ steps.identity.outcome }}", "step2": "${{ steps.step2.outcome }}", "execute": "${{ steps.execute.outcome }}"}'
+      run: python .github/hosted-trial/native.py report
+    - id: evidence
+      if: ${{ !cancelled() && steps.report.outcome == 'success' }}
+      uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+      with:
+        name: native-cases-${{ github.run_id }}-${{ github.run_attempt }}-windows-versioncontrolops
+        path: ${{ runner.temp }}/native-cases.json
+        retention-days: 1
+        if-no-files-found: error
     - name: Require every step
       shell: python
       env:
-        OUTCOMES: ${{ steps.step0.outcome }} ${{ steps.identity.outcome }} ${{ steps.step2.outcome }} ${{ steps.execute.outcome }}
+        OUTCOMES: ${{ steps.step0.outcome }} ${{ steps.identity.outcome }} ${{ steps.step2.outcome }} ${{ steps.execute.outcome }} ${{ steps.report.outcome }} ${{ steps.evidence.outcome }}
       run: |
         import os
-        if os.environ["OUTCOMES"].split(" ") != ["success"] * 4:
+        if os.environ["OUTCOMES"].split(" ") != ["success"] * 6:
             raise SystemExit("Incomplete native execution")
     name: Native observation / windows-versioncontrolops
   test-windows-liveness:
     needs: preflight
-    if: github.run_attempt == '1' && github.triggering_actor == github.actor && needs.preflight.result == 'success' && needs.preflight.outputs.pin != ''
+    if: github.run_number == '1' && github.run_attempt == '1' && github.triggering_actor == github.actor && needs.preflight.result == 'success' && needs.preflight.outputs.pin != ''
     runs-on: windows-latest
     timeout-minutes: 20
     env:
@@ -446,18 +602,31 @@ jobs:
         GOCACHE: ${{ runner.temp }}/go-cache/non-race
       run: python .github/hosted-trial/native.py go liveness -tags gms_pure_go -count=1 -run '^TestIsServerProbablyRunning' ./cmd/bd
       id: liveness
+    - id: report
+      if: ${{ !cancelled() && steps.identity.outcome == 'success' }}
+      env:
+        NATIVE_STEPS: '{"step0": "${{ steps.step0.outcome }}", "identity": "${{ steps.identity.outcome }}", "setup-go": "${{ steps.setup-go.outcome }}", "step3": "${{ steps.step3.outcome }}", "step4": "${{ steps.step4.outcome }}", "liveness": "${{ steps.liveness.outcome }}"}'
+      run: python .github/hosted-trial/native.py report
+    - id: evidence
+      if: ${{ !cancelled() && steps.report.outcome == 'success' }}
+      uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+      with:
+        name: native-cases-${{ github.run_id }}-${{ github.run_attempt }}-test-windows-liveness
+        path: ${{ runner.temp }}/native-cases.json
+        retention-days: 1
+        if-no-files-found: error
     - name: Require every step
       shell: python
       env:
-        OUTCOMES: ${{ steps.step0.outcome }} ${{ steps.identity.outcome }} ${{ steps.setup-go.outcome }} ${{ steps.step3.outcome }} ${{ steps.step4.outcome }} ${{ steps.liveness.outcome }}
+        OUTCOMES: ${{ steps.step0.outcome }} ${{ steps.identity.outcome }} ${{ steps.setup-go.outcome }} ${{ steps.step3.outcome }} ${{ steps.step4.outcome }} ${{ steps.liveness.outcome }} ${{ steps.report.outcome }} ${{ steps.evidence.outcome }}
       run: |
         import os
-        if os.environ["OUTCOMES"].split(" ") != ["success"] * 6:
+        if os.environ["OUTCOMES"].split(" ") != ["success"] * 8:
             raise SystemExit("Incomplete native execution")
     name: Native observation / test-windows-liveness
   test-windows-small:
     needs: preflight
-    if: github.run_attempt == '1' && github.triggering_actor == github.actor && needs.preflight.result == 'success' && needs.preflight.outputs.pin != ''
+    if: github.run_number == '1' && github.run_attempt == '1' && github.triggering_actor == github.actor && needs.preflight.result == 'success' && needs.preflight.outputs.pin != ''
     runs-on: windows-latest
     timeout-minutes: 15
     env:
@@ -485,18 +654,31 @@ jobs:
       env:
         CGO_ENABLED: '0'
       run: python .github/hosted-trial/native.py go dbproxy-server -tags gms_pure_go -count=1 -v ./internal/storage/dbproxy/server/
+    - id: report
+      if: ${{ !cancelled() && steps.identity.outcome == 'success' }}
+      env:
+        NATIVE_STEPS: '{"step0": "${{ steps.step0.outcome }}", "identity": "${{ steps.identity.outcome }}", "setup-go": "${{ steps.setup-go.outcome }}", "step3": "${{ steps.step3.outcome }}", "doltversion": "${{ steps.doltversion.outcome }}", "dbproxy-server": "${{ steps.dbproxy-server.outcome }}"}'
+      run: python .github/hosted-trial/native.py report
+    - id: evidence
+      if: ${{ !cancelled() && steps.report.outcome == 'success' }}
+      uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+      with:
+        name: native-cases-${{ github.run_id }}-${{ github.run_attempt }}-test-windows-small
+        path: ${{ runner.temp }}/native-cases.json
+        retention-days: 1
+        if-no-files-found: error
     - name: Require every step
       shell: python
       env:
-        OUTCOMES: ${{ steps.step0.outcome }} ${{ steps.identity.outcome }} ${{ steps.setup-go.outcome }} ${{ steps.step3.outcome }} ${{ steps.doltversion.outcome }} ${{ steps.dbproxy-server.outcome }}
+        OUTCOMES: ${{ steps.step0.outcome }} ${{ steps.identity.outcome }} ${{ steps.setup-go.outcome }} ${{ steps.step3.outcome }} ${{ steps.doltversion.outcome }} ${{ steps.dbproxy-server.outcome }} ${{ steps.report.outcome }} ${{ steps.evidence.outcome }}
       run: |
         import os
-        if os.environ["OUTCOMES"].split(" ") != ["success"] * 6:
+        if os.environ["OUTCOMES"].split(" ") != ["success"] * 8:
             raise SystemExit("Incomplete native execution")
     name: Native observation / test-windows-small
   worktree-remove-windows:
     needs: preflight
-    if: github.run_attempt == '1' && github.triggering_actor == github.actor && needs.preflight.result == 'success' && needs.preflight.outputs.pin != ''
+    if: github.run_number == '1' && github.run_attempt == '1' && github.triggering_actor == github.actor && needs.preflight.result == 'success' && needs.preflight.outputs.pin != ''
     runs-on: windows-latest
     timeout-minutes: 15
     env:
@@ -533,18 +715,31 @@ jobs:
         GOCACHE: ${{ runner.temp }}/go-cache/non-race
       run: python .github/hosted-trial/native.py go worktree-remove -tags gms_pure_go -count=1 -run '^TestWorktreeRemove' ./cmd/bd
       id: worktree-remove
+    - id: report
+      if: ${{ !cancelled() && steps.identity.outcome == 'success' }}
+      env:
+        NATIVE_STEPS: '{"step0": "${{ steps.step0.outcome }}", "identity": "${{ steps.identity.outcome }}", "setup-go": "${{ steps.setup-go.outcome }}", "step3": "${{ steps.step3.outcome }}", "worktree-remove": "${{ steps.worktree-remove.outcome }}"}'
+      run: python .github/hosted-trial/native.py report
+    - id: evidence
+      if: ${{ !cancelled() && steps.report.outcome == 'success' }}
+      uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+      with:
+        name: native-cases-${{ github.run_id }}-${{ github.run_attempt }}-worktree-remove-windows
+        path: ${{ runner.temp }}/native-cases.json
+        retention-days: 1
+        if-no-files-found: error
     - name: Require every step
       shell: python
       env:
-        OUTCOMES: ${{ steps.step0.outcome }} ${{ steps.identity.outcome }} ${{ steps.setup-go.outcome }} ${{ steps.step3.outcome }} ${{ steps.worktree-remove.outcome }}
+        OUTCOMES: ${{ steps.step0.outcome }} ${{ steps.identity.outcome }} ${{ steps.setup-go.outcome }} ${{ steps.step3.outcome }} ${{ steps.worktree-remove.outcome }} ${{ steps.report.outcome }} ${{ steps.evidence.outcome }}
       run: |
         import os
-        if os.environ["OUTCOMES"].split(" ") != ["success"] * 5:
+        if os.environ["OUTCOMES"].split(" ") != ["success"] * 7:
             raise SystemExit("Incomplete native execution")
     name: Native observation / worktree-remove-windows
   check-doc-freshness-platforms:
     needs: preflight
-    if: github.run_attempt == '1' && github.triggering_actor == github.actor && needs.preflight.result == 'success' && needs.preflight.outputs.pin != ''
+    if: github.run_number == '1' && github.run_attempt == '1' && github.triggering_actor == github.actor && needs.preflight.result == 'success' && needs.preflight.outputs.pin != ''
     runs-on: windows-latest
     timeout-minutes: 10
     env:
@@ -570,18 +765,31 @@ jobs:
         GOCACHE: ${{ runner.temp }}/go-cache/non-race
       run: python .github/hosted-trial/native.py go text-eol '-tags=integration,gms_pure_go' -count=1 ./scripts/gitattributespolicy -args -required-host -expected-goos 'windows'
       id: text-eol
+    - id: report
+      if: ${{ !cancelled() && steps.identity.outcome == 'success' }}
+      env:
+        NATIVE_STEPS: '{"step0": "${{ steps.step0.outcome }}", "identity": "${{ steps.identity.outcome }}", "setup-go": "${{ steps.setup-go.outcome }}", "doc-freshness": "${{ steps.doc-freshness.outcome }}", "text-eol": "${{ steps.text-eol.outcome }}"}'
+      run: python .github/hosted-trial/native.py report
+    - id: evidence
+      if: ${{ !cancelled() && steps.report.outcome == 'success' }}
+      uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+      with:
+        name: native-cases-${{ github.run_id }}-${{ github.run_attempt }}-check-doc-freshness-platforms
+        path: ${{ runner.temp }}/native-cases.json
+        retention-days: 1
+        if-no-files-found: error
     - name: Require every step
       shell: python
       env:
-        OUTCOMES: ${{ steps.step0.outcome }} ${{ steps.identity.outcome }} ${{ steps.setup-go.outcome }} ${{ steps.doc-freshness.outcome }} ${{ steps.text-eol.outcome }}
+        OUTCOMES: ${{ steps.step0.outcome }} ${{ steps.identity.outcome }} ${{ steps.setup-go.outcome }} ${{ steps.doc-freshness.outcome }} ${{ steps.text-eol.outcome }} ${{ steps.report.outcome }} ${{ steps.evidence.outcome }}
       run: |
         import os
-        if os.environ["OUTCOMES"].split(" ") != ["success"] * 5:
+        if os.environ["OUTCOMES"].split(" ") != ["success"] * 7:
             raise SystemExit("Incomplete native execution")
     name: Native observation / check-doc-freshness-platforms
   pr-preflight-platforms:
     needs: preflight
-    if: github.run_attempt == '1' && github.triggering_actor == github.actor && needs.preflight.result == 'success' && needs.preflight.outputs.pin != ''
+    if: github.run_number == '1' && github.run_attempt == '1' && github.triggering_actor == github.actor && needs.preflight.result == 'success' && needs.preflight.outputs.pin != ''
     runs-on: windows-latest
     timeout-minutes: 20
     env:
@@ -678,18 +886,31 @@ jobs:
         GOCACHE: ${{ runner.temp }}/go-cache/non-race
       run: bash scripts/ci/test-windows-env-helpers.sh
       id: step10
+    - id: report
+      if: ${{ !cancelled() && steps.identity.outcome == 'success' }}
+      env:
+        NATIVE_STEPS: '{"step0": "${{ steps.step0.outcome }}", "identity": "${{ steps.identity.outcome }}", "setup-go": "${{ steps.setup-go.outcome }}", "preflight": "${{ steps.preflight.outcome }}", "step4": "${{ steps.step4.outcome }}", "prebuilt": "${{ steps.prebuilt.outcome }}", "hook-and-fallback": "${{ steps.hook-and-fallback.outcome }}", "step7": "${{ steps.step7.outcome }}", "step8": "${{ steps.step8.outcome }}", "benchmark-env": "${{ steps.benchmark-env.outcome }}", "step10": "${{ steps.step10.outcome }}"}'
+      run: python .github/hosted-trial/native.py report
+    - id: evidence
+      if: ${{ !cancelled() && steps.report.outcome == 'success' }}
+      uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+      with:
+        name: native-cases-${{ github.run_id }}-${{ github.run_attempt }}-pr-preflight-platforms
+        path: ${{ runner.temp }}/native-cases.json
+        retention-days: 1
+        if-no-files-found: error
     - name: Require every step
       shell: python
       env:
-        OUTCOMES: ${{ steps.step0.outcome }} ${{ steps.identity.outcome }} ${{ steps.setup-go.outcome }} ${{ steps.preflight.outcome }} ${{ steps.step4.outcome }} ${{ steps.prebuilt.outcome }} ${{ steps.hook-and-fallback.outcome }} ${{ steps.step7.outcome }} ${{ steps.step8.outcome }} ${{ steps.benchmark-env.outcome }} ${{ steps.step10.outcome }}
+        OUTCOMES: ${{ steps.step0.outcome }} ${{ steps.identity.outcome }} ${{ steps.setup-go.outcome }} ${{ steps.preflight.outcome }} ${{ steps.step4.outcome }} ${{ steps.prebuilt.outcome }} ${{ steps.hook-and-fallback.outcome }} ${{ steps.step7.outcome }} ${{ steps.step8.outcome }} ${{ steps.benchmark-env.outcome }} ${{ steps.step10.outcome }} ${{ steps.report.outcome }} ${{ steps.evidence.outcome }}
       run: |
         import os
-        if os.environ["OUTCOMES"].split(" ") != ["success"] * 11:
+        if os.environ["OUTCOMES"].split(" ") != ["success"] * 13:
             raise SystemExit("Incomplete native execution")
     name: Native observation / pr-preflight-platforms
   windows-make-shell:
     needs: preflight
-    if: github.run_attempt == '1' && github.triggering_actor == github.actor && needs.preflight.result == 'success' && needs.preflight.outputs.pin != ''
+    if: github.run_number == '1' && github.run_attempt == '1' && github.triggering_actor == github.actor && needs.preflight.result == 'success' && needs.preflight.outputs.pin != ''
     runs-on: windows-latest
     timeout-minutes: 40
     env:
@@ -1158,18 +1379,31 @@ jobs:
         if ($LASTEXITCODE -ne 0) {
           throw 'Cygwin Make shell smoke failed'
         }
+    - id: report
+      if: ${{ !cancelled() && steps.identity.outcome == 'success' }}
+      env:
+        NATIVE_STEPS: '{"step0": "${{ steps.step0.outcome }}", "identity": "${{ steps.identity.outcome }}", "step2": "${{ steps.step2.outcome }}", "install-native": "${{ steps.install-native.outcome }}", "msys2-shell": "${{ steps.msys2-shell.outcome }}", "install-msys2": "${{ steps.install-msys2.outcome }}", "cygwin": "${{ steps.cygwin.outcome }}", "native": "${{ steps.native.outcome }}", "msys2": "${{ steps.msys2.outcome }}", "cygwin-test": "${{ steps.cygwin-test.outcome }}"}'
+      run: python .github/hosted-trial/native.py report
+    - id: evidence
+      if: ${{ !cancelled() && steps.report.outcome == 'success' }}
+      uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+      with:
+        name: native-cases-${{ github.run_id }}-${{ github.run_attempt }}-windows-make-shell
+        path: ${{ runner.temp }}/native-cases.json
+        retention-days: 1
+        if-no-files-found: error
     - name: Require every step
       shell: python
       env:
-        OUTCOMES: ${{ steps.step0.outcome }} ${{ steps.identity.outcome }} ${{ steps.step2.outcome }} ${{ steps.install-native.outcome }} ${{ steps.msys2-shell.outcome }} ${{ steps.install-msys2.outcome }} ${{ steps.cygwin.outcome }} ${{ steps.native.outcome }} ${{ steps.msys2.outcome }} ${{ steps.cygwin-test.outcome }}
+        OUTCOMES: ${{ steps.step0.outcome }} ${{ steps.identity.outcome }} ${{ steps.step2.outcome }} ${{ steps.install-native.outcome }} ${{ steps.msys2-shell.outcome }} ${{ steps.install-msys2.outcome }} ${{ steps.cygwin.outcome }} ${{ steps.native.outcome }} ${{ steps.msys2.outcome }} ${{ steps.cygwin-test.outcome }} ${{ steps.report.outcome }} ${{ steps.evidence.outcome }}
       run: |
         import os
-        if os.environ["OUTCOMES"].split(" ") != ["success"] * 10:
+        if os.environ["OUTCOMES"].split(" ") != ["success"] * 12:
             raise SystemExit("Incomplete native execution")
     name: Native observation / windows-make-shell
   native-result:
     permissions: {}
-    if: always() && github.run_attempt == '1' && github.triggering_actor == github.actor && github.event.action == 'ready_for_review' && github.actor == github.event.sender.login && github.event.number == github.event.pull_request.number && github.event.pull_request.base.repo.private == false && github.event.pull_request.head.repo.private == false && github.event_name == 'pull_request' && github.repository == 'Widal-Inc/beads' && github.repository_id == '1478909940' && github.event.repository.private == false && github.event.pull_request.base.repo.id == 1478909940 && github.event.pull_request.head.repo.id == 1478909940 && github.event.pull_request.base.repo.full_name == 'Widal-Inc/beads' && github.event.pull_request.head.repo.full_name == 'Widal-Inc/beads' && github.event.pull_request.number != 9 && !github.event.pull_request.draft && github.event.sender.type == 'User' && github.event.pull_request.user.type == 'User' && github.actor != 'dependabot[bot]' && vars.NATIVE_CI_PR_BASE_HEAD == format('{0}:{1}:{2}', github.event.number, github.event.pull_request.base.sha, github.event.pull_request.head.sha)
+    if: always() && github.run_number == '1' && github.run_attempt == '1' && github.triggering_actor == github.actor && github.event.action == 'ready_for_review' && github.actor == github.event.sender.login && github.event.number == github.event.pull_request.number && github.event.pull_request.base.repo.private == false && github.event.pull_request.head.repo.private == false && github.event_name == 'pull_request' && github.repository == 'Widal-Inc/beads' && github.repository_id == '1478909940' && github.event.repository.private == false && github.event.pull_request.base.repo.id == 1478909940 && github.event.pull_request.head.repo.id == 1478909940 && github.event.pull_request.base.repo.full_name == 'Widal-Inc/beads' && github.event.pull_request.head.repo.full_name == 'Widal-Inc/beads' && github.event.pull_request.number != 9 && !github.event.pull_request.draft && github.event.sender.type == 'User' && github.event.pull_request.user.type == 'User' && github.actor != 'dependabot[bot]' && vars.NATIVE_CI_PR_BASE_HEAD == format('{0}:{1}:{2}', github.event.number, github.event.pull_request.base.sha, github.event.pull_request.head.sha)
     needs:
     - preflight
     - test
@@ -1219,6 +1453,7 @@ jobs:
         if (env["OPT_IN"] != ":".join([number, base, head]) or merge != env["GITHUB_SHA"]
                 or not re.fullmatch("[a-f0-9]{40}", tree) or revision != merge
                 or workflow != env["GITHUB_WORKFLOW_REF"] or revision != env["GITHUB_WORKFLOW_SHA"]
+                or env.get("GITHUB_RUN_NUMBER") != "1"
                 or run != env["GITHUB_RUN_ID"] or attempt != env["GITHUB_RUN_ATTEMPT"] or attempt != "1"
                 or plan != "12f36289c60c04516d92990a40c499b666d5f237f5d3deab64d69db72fb5c577"):
             raise SystemExit("Mixed or stale preflight")

@@ -144,18 +144,22 @@ capacity still need measurement. A resource or setup failure stops the run.
 Only a `ready_for_review` transition on a non-draft PR within the public
 fork targeting `release/her-710-4c21dde` can qualify. PR 9 is excluded.
 The sender and author must be users. The sender, actor and triggering
-actor must agree. Only attempt 1 qualifies, even for a single worker.
+actor must agree. Only workflow run number 1, attempt 1 qualifies.
+All jobs check both values, including workers reusing a preflight result.
 Opening, reopening and synchronizing a PR never start this observation.
 
-For one authorized comparison, open a new draft with the variable absent.
+Before an authorized comparison, independently confirm the workflow has
+never run. A different ready event can consume number 1 even when every job
+skips. In that case stop for review. Do not rename or recreate the workflow
+or relax the guard. Open a new draft with the variable absent.
 Review the exact commit and confirm the base and head still match. The
 coordinator sets `NATIVE_CI_PR_BASE_HEAD` to `<number>:<base SHA>:<head SHA>`
 using the decimal PR number and full lowercase commit hashes. Mark it
-ready once. Confirm acquisition of the matching first attempt and remove
+ready once. Confirm acquisition on run 1, attempt 1 and remove
 the variable immediately. Clear it on abort too. Never toggle draft while
-armed. A second ready event can have its own run ID and first attempt.
-This read-only workflow cannot consume the variable atomically. Record
-the authorized run ID and reject any duplicate or stale observation.
+armed. Record the authorized run ID and reject any duplicate or stale
+observation. The limit concerns this workflow only. Other workflows
+may also handle ready events.
 
 Preflight binds the workers to that run. The final job reads the exact
 `needs` set, including preflight, and rejects any missing or unsuccessful
@@ -170,7 +174,33 @@ replay checks. Pure, cross and both package jobs also run. Windows uses six
 native PR legs plus the drive-path case. Native Make, MSYS2 and Cygwin
 must all execute. Package-wide Go selections can contain Unix-only skips.
 The JSON check requires the named Windows cases to run and pass exactly
-once. Collect all other test and skip details for independent review.
+once. The generated hook check requires the System32, coreutils, Perl
+status and other native children. Exactly four Perl signal children and
+one nested SIGKILL status case must report their explicit Windows skips.
+A missing dependency, skipped parent or additional skip under a required
+case still fails.
+
+### Inspect the diagnostic reports
+
+Each worker uploads one `native-cases-<run ID>-<attempt>-<job>` artifact
+for one day after identity validation, including on command failure when
+the runner can still report. Inspect `native-cases.json` as untrusted data.
+Match its job and preflight pin to the run and compare `steps` with the
+provider's step outcomes. For Bazel, compare each planned cell, label,
+one-based shard, BEP and XML digest to independent records. Inspect every
+case status, including skips among passing tests in core and pure.
+The `direct` section covers the Python-wrapped Go and Wasm invocations.
+For shell and PowerShell checks, package, Make and cross builds, inspect
+the corresponding step outcomes and seek separate command evidence.
+
+Each case has a top-level Go name when recognizable, a SHA-256 of the
+full UTF-8 case name and a status. Hash expected names including subtests
+to compare them. Dynamic suffixes, messages, raw events, XML, logs,
+credentials and caches are excluded. A null case list means missing or
+unreadable evidence. An empty list means no cases were recorded. A lost
+runner, cancellation or timeout can prevent upload. Treat gaps, unknown
+statuses and unexplained skips as unresolved. These reports cannot
+establish skip parity or authenticate execution.
 
 ### Before relying on a result
 

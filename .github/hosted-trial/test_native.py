@@ -6,6 +6,7 @@ import io
 import json
 import os
 from pathlib import Path
+import re
 import shlex
 import subprocess
 import tempfile
@@ -16,6 +17,7 @@ import yaml
 
 import identity
 import native
+import observations
 import render_native
 import run
 import test_trial
@@ -37,7 +39,7 @@ def context(job):
     event["action"] = "ready_for_review"
     env["GITHUB_TRIGGERING_ACTOR"] = env["GITHUB_ACTOR"]
     env["GITHUB_WORKFLOW_REF"] = env["GITHUB_WORKFLOW_REF"].replace(identity.WORKFLOW, native.WORKFLOW)
-    env.update(GITHUB_JOB=job, RUNNER_OS="Windows" if job in WINDOWS else "Linux")
+    env.update(GITHUB_JOB=job, GITHUB_RUN_NUMBER="1", RUNNER_OS="Windows" if job in WINDOWS else "Linux")
     return event, env, checkout
 
 
@@ -64,7 +66,7 @@ class Native(unittest.TestCase):
         self.assertCountEqual(GATE["needs"], REQUIRED)
         self.assertEqual(GATE["permissions"], {})
         self.assertEqual(GATE["if"], "always() && " + JOBS["preflight"]["if"])
-        first = "github.run_attempt == '1' && github.triggering_actor == github.actor"
+        first = "github.run_number == '1' && github.run_attempt == '1' && github.triggering_actor == github.actor"
         self.assertEqual(JOBS["preflight"]["if"], first +
                          " && github.event.action == 'ready_for_review' && "
                          "github.actor == github.event.sender.login && "
@@ -94,8 +96,22 @@ class Native(unittest.TestCase):
             self.assertEqual(steps[0]["with"], {"ref": "${{ github.sha }}", "fetch-depth": 2,
                                                "persist-credentials": False})
             self.assertTrue(steps[1]["run"].endswith("native.py check"))
+            if job != "preflight":
+                *commands, report, upload, _ = steps
+                self.assertEqual(report["id"], "report")
+                self.assertEqual(report["if"], "${{ !cancelled() && steps.identity.outcome == 'success' }}")
+                self.assertEqual(json.loads(report["env"]["NATIVE_STEPS"]),
+                                 {s["id"]: "${{ steps." + s["id"] + ".outcome }}" for s in commands})
+                self.assertEqual(upload["id"], "evidence")
+                self.assertEqual(upload["if"], "${{ !cancelled() && steps.report.outcome == 'success' }}")
+                self.assertEqual(upload["uses"], JOBS["test"]["steps"][-4]["uses"])
+                self.assertEqual(upload["with"], {
+                    "name": "native-cases-${{ github.run_id }}-${{ github.run_attempt }}-" + job,
+                    "path": "${{ runner.temp }}/native-cases.json", "retention-days": 1,
+                    "if-no-files-found": "error"})
             for step in steps:
-                self.assertNotIn("if", step)
+                if step.get("id") not in ("report", "evidence"):
+                    self.assertNotIn("if", step)
                 if "uses" in step:
                     if step["uses"].startswith("actions/setup-"):
                         self.assertEqual(step["with"]["token"], "")
@@ -110,6 +126,8 @@ class Native(unittest.TestCase):
         for job in REQUIRED:
             event, env, checkout = context(job)
             self.assertEqual(pin(event, env, checkout), expected)
+            with self.assertRaisesRegex(ValueError, "workflow run number"):
+                pin(event, dict(env, GITHUB_RUN_ID="315", GITHUB_RUN_NUMBER="2", GITHUB_RUN_ATTEMPT="1"), checkout)
             for key, value in (("OPT_IN", ""), ("GITHUB_RUN_ATTEMPT", "2"), ("RUNNER_ENVIRONMENT", "self-hosted"),
                                ("GITHUB_WORKFLOW_REF", "other"), ("GITHUB_EVENT_NAME", "merge_group"),
                                ("GITHUB_EVENT_NAME", "push"), ("GITHUB_EVENT_NAME", "pull_request_target"),
@@ -187,6 +205,8 @@ class Native(unittest.TestCase):
             inline(GATE["steps"][0], RESULTS=json.dumps(data), **{**env, **changes})
 
         gate(results)
+        with self.assertRaises(SystemExit):
+            gate(results, GITHUB_RUN_NUMBER="2", GITHUB_RUN_ATTEMPT="1")
         duplicate = copy.deepcopy(results)
         duplicate["preflight"]["outputs"]["pin"] = pin(event, env, checkout).replace(":314:1:", ":314:2:")
         with self.assertRaises(SystemExit):
@@ -231,6 +251,7 @@ class Native(unittest.TestCase):
                     before = by_name[step["name"]]["run"].replace("${{ matrix.expected_goos }}", "windows")
                     self.assertEqual(["go", "test", *flags], shlex.split(before))
                     self.assertIn(key, native.review.WINDOWS[job])
+                    self.assertEqual(step["id"], key)
                     checked.add(key)
                 if step.get("id") in ("native", "msys2", "cygwin-test"):
                     self.assertEqual(cmd, by_name[step["name"]]["run"])
@@ -247,6 +268,10 @@ class Native(unittest.TestCase):
             for name in native.CASES[key]:
                 self.assertTrue(any("func " + name + "(" in f.read_text() for f in Path(path).glob("*_test.go")), name)
                 rows.extend(dict(Package=package, Test=name, Action=act) for act in ("run", "pass"))
+            if key == "hook-and-fallback":
+                for name in native.WINDOWS_PASSES | native.WINDOWS_SKIPS:
+                    result = "skip" if name in native.WINDOWS_SKIPS else "pass"
+                    rows.extend(dict(Package=package, Test=name, Action=act) for act in ("run", result))
             rows.append(dict(Package=package, Action="pass"))
             native.check_go(key, "\n".join(map(json.dumps, rows)))
             for bad in (rows[:1]+rows[-1:], rows[:-1], rows+rows, rows[:2]+rows[3:],
@@ -254,6 +279,98 @@ class Native(unittest.TestCase):
                         rows[:2]+[dict(rows[2], Action="skip")]+rows[3:]):
                 with self.assertRaises(ValueError):
                     native.check_go(key, "\n".join(map(json.dumps, bad)))
+
+    def test_hook_children(self):
+        source = Path("cmd/bd/hooks_timeout_process_test.go").read_text()
+        parent = source.split("func TestGeneratedHookTimeoutProcessBoundary(", 1)[1].split("\n}", 1)[0]
+        children = {native.HOOK + n.replace(" ", "_") for n in re.findall(r't.Run\("([^"]+)"', parent)}
+        perl = source.split("func testHookProcessRealPerlStatuses(", 1)[1].split("\n}", 1)[0]
+        table = perl.split("for _, tt :=", 1)[0]
+        children.update(native.PERL + n.replace(" ", "_") for n in re.findall(r'{name: "([^"]+)"', table))
+        children.update(native.HOOK + "real_coreutils_timeout_refuses_with_a_chained_gate/" + hook
+                        for hook in ("pre-commit", "pre-push"))
+        self.assertEqual(children, native.WINDOWS_PASSES | native.WINDOWS_SKIPS)
+        self.assertEqual({n for n in children if "real_Perl_supervisor" in n and
+                          ("preserves_argv" not in n or "SIGKILL" in n)}, native.WINDOWS_SKIPS)
+        key = "hook-and-fallback"
+        package = "github.com/steveyegge/beads/cmd/bd"
+
+        def check(names):
+            rows = [dict(Package=package, Action="start")]
+            for name, status in names.items():
+                rows.extend(dict(Package=package, Test=name, Action=a) for a in ("run", status))
+            rows.append(dict(Package=package, Action="pass"))
+            native.check_go(key, "\n".join(map(json.dumps, rows)))
+
+        cases = {name: "skip" if name in native.WINDOWS_SKIPS else "pass"
+                 for name in children | set(native.CASES[key])}
+        check(cases)
+        for name in children:
+            with self.subTest(name=name), self.assertRaises(ValueError):
+                check({k: v for k, v in cases.items() if k != name})
+            with self.assertRaises(ValueError):
+                check({**cases, name: "fail" if cases[name] == "skip" else "skip"})
+        for name in ("TestUnknown", native.HOOK + "unknown", native.PERL + "new",
+                     *(n + "/nested" for n in native.WINDOWS_SKIPS)):
+            with self.assertRaises(ValueError):
+                check({**cases, name: "skip"})
+
+    def test_case_inventory(self):
+        with tempfile.TemporaryDirectory(dir=".") as temp:
+            root = Path(temp)
+            self.assertEqual(sum(sum(plan.values()) for job in LINUX for _, plan in observations.plans(job)), 737)
+            for job, label, case in (("test", verify.PURE, "TestConflictOutputRootMetadataIndexCompatibility"),
+                                     ("pure", verify.PURE, "TestHelpDocInvalidCommandReturnsError")):
+                plan = dict(observations.plans(job))[job]
+                xml = Path(verify.testlog_xmls(temp, label, plan[label])[0])
+                xml.parent.mkdir(parents=True, exist_ok=True)
+                xml.write_text(f'<testsuite><testcase name="{case}"><skipped message="private"/></testcase>'
+                               '<testcase name="TestOther"/><testcase name="TestOther/private">'
+                               '<failure>private</failure></testcase><system-out>private</system-out></testsuite>')
+                cell = list(observations.inventory(job, root, root))[-1]
+                self.assertNotIn("private", json.dumps(cell))
+                shard = next(s for s in cell["shards"] if s["label"] == label and s["shard"] == 1)
+                self.assertEqual(shard["xml_sha256"], identity.digest(xml))
+                self.assertEqual(shard["cases"][0]["test"], case)
+                self.assertEqual([c["status"] for c in shard["cases"]], ["skip", "pass", "fail"])
+                xml.write_text("<truncated")
+                partial = list(observations.inventory(job, root, root))[-1]
+                self.assertTrue(all(s["cases"] is None for s in partial["shards"]))
+
+    def test_failure_report(self):
+        key = "hook-and-fallback"
+        name = native.HOOK + "private"
+        raw = "\n".join(json.dumps(dict(Test=name, Action=a, Output="sensitive"))
+                        for a in ("run", "output", "fail"))
+        with tempfile.TemporaryDirectory(dir=".") as temp, mock.patch.dict(
+                os.environ, RUNNER_TEMP=temp, GITHUB_JOB="pr-preflight-platforms",
+                PREFLIGHT_PIN="bound", NATIVE_STEPS=json.dumps({key: "success"})):
+            with self.assertRaisesRegex(ValueError, "missing direct"):
+                native.main(["report"])
+            os.environ["NATIVE_STEPS"] = json.dumps({key: "failure", "benchmark-env": "skipped"})
+            failure = subprocess.CalledProcessError(1, "fixture", output=raw)
+            with mock.patch.object(run.subprocess, "check_output", side_effect=failure), \
+                    self.assertRaises(subprocess.CalledProcessError):
+                run.capture("fixture", observe=lambda text: observations.record(key, text))
+            native.main(["report"])
+            text = (Path(temp) / "native-cases.json").read_text()
+            self.assertNotRegex(text, "private|sensitive|Output")
+            report = json.loads(text)
+            self.assertEqual(report["steps"][key], "failure")
+            self.assertIsNone(report["direct"]["benchmark-env"])
+            self.assertEqual(report["direct"][key], [dict(test=native.HOOK[:-1], status="fail",
+                             sha256=hashlib.sha256(name.encode()).hexdigest())])
+
+    def test_green_report(self):
+        with tempfile.TemporaryDirectory(dir=".") as temp, mock.patch.dict(
+                os.environ, RUNNER_TEMP=temp, GITHUB_JOB=identity.WINDOWS, PREFLIGHT_PIN="bound",
+                NATIVE_STEPS='{"execute":"success"}'):
+            name = native.CASES["drive-path"][0]
+            observations.record("drive-path", json.dumps(dict(Action="pass", Test=name)))
+            native.main(["report"])
+            report = json.loads((Path(temp) / "native-cases.json").read_text())
+            self.assertEqual(report["pin"], "bound")
+            self.assertEqual(report["direct"]["drive-path"], [observations.case(name, "pass")])
 
     def test_bazel_commands(self):
         configs = {"test": "ci", "embedded": "embedded", "integration": "integration", "doltserver": "doltserver",

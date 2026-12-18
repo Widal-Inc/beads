@@ -1,5 +1,6 @@
 """Render the installed native observation from the pinned legacy and PR workflows."""
 import copy
+import json
 from pathlib import Path
 
 import yaml
@@ -12,7 +13,7 @@ LINUX = ("test", "pure", "release-cross", "embedded", "integration", "doltserver
 WORKERS = (*LINUX, WINDOWS, *review.WINDOWS)
 DRIVER = ".github/hosted-trial/native.py"
 # A partial rerun can reuse a successful preflight from the first attempt.
-FIRST = "github.run_attempt == '1' && github.triggering_actor == github.actor"
+FIRST = "github.run_number == '1' && github.run_attempt == '1' && github.triggering_actor == github.actor"
 READY = FIRST + " && needs.preflight.result == 'success' && needs.preflight.outputs.pin != ''"
 
 
@@ -90,6 +91,7 @@ def render():
     identity["run"] = f"python3 {DRIVER} check"
     preflight["steps"].append(seal(preflight["steps"]))
     result = {"preflight": preflight}
+    artifact, = [s["uses"] for s in jobs["test"]["steps"] if s.get("id") == "package"]
     for name in WORKERS:
         windows = name not in LINUX
         python = "python" if windows else "python3"
@@ -121,6 +123,19 @@ def render():
                 upload.pop("if")
                 upload["with"]["name"] = "native-bd-${{ github.run_id }}-${{ github.run_attempt }}"
                 steps.append(upload)
+        # Preserve diagnostic data even on a failed command. The result
+        # still requires all commands and both evidence steps to succeed.
+        for i, step in enumerate(steps):
+            step.setdefault("id", f"step{i}")
+        outcomes = {s["id"]: "${{ steps." + s["id"] + ".outcome }}" for s in steps}
+        steps.append({"id": "report", "if": "${{ !cancelled() && steps.identity.outcome == 'success' }}",
+                      "env": {"NATIVE_STEPS": json.dumps(outcomes)},
+                      "run": f"{python} {DRIVER} report"})
+        steps.append({"id": "evidence", "if": "${{ !cancelled() && steps.report.outcome == 'success' }}",
+                      "uses": artifact,
+                      "with": {"name": "native-cases-${{ github.run_id }}-${{ github.run_attempt }}-" + name,
+                               "path": "${{ runner.temp }}/native-cases.json",
+                               "retention-days": 1, "if-no-files-found": "error"}})
         steps.append(seal(steps))
         result[name] = {"needs": "preflight", "if": READY,
                         "runs-on": "windows-latest" if windows else "ubuntu-24.04",
@@ -154,6 +169,7 @@ number, base, head, merge, tree, workflow, revision, run, attempt, plan = pin["p
 if (env["OPT_IN"] != ":".join([number, base, head]) or merge != env["GITHUB_SHA"]
         or not re.fullmatch("[a-f0-9]{{40}}", tree) or revision != merge
         or workflow != env["GITHUB_WORKFLOW_REF"] or revision != env["GITHUB_WORKFLOW_SHA"]
+        or env.get("GITHUB_RUN_NUMBER") != "1"
         or run != env["GITHUB_RUN_ID"] or attempt != env["GITHUB_RUN_ATTEMPT"] or attempt != "1"
         or plan != "{review.PLAN}"):
     raise SystemExit("Mixed or stale preflight")

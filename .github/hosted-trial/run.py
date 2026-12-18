@@ -17,8 +17,16 @@ def run(*args, **kwargs):
     subprocess.run(args, check=True, **kwargs)
 
 
-def capture(*args, **kwargs):
-    return subprocess.check_output(args, text=True, **kwargs).strip()
+def capture(*args, observe=None, **kwargs):
+    try:
+        text = subprocess.check_output(args, text=True, **kwargs).strip()
+    except subprocess.CalledProcessError as error:
+        if observe:
+            observe(error.output)
+        raise
+    if observe:
+        observe(text)
+    return text
 
 
 def trace(out, name):
@@ -102,16 +110,18 @@ def lane(cell, out):
              "--test_output=all")
 
 
-def drive_path():
+def drive_path(observe=None):
     # Match pr.yml's native Windows small-package toolchain. The Bazel
     # test_env wrapper has no pinned Windows Dolt distribution.
     name = "TestDirToFileURLWindowsDrivePathCanonical"
     package = "github.com/steveyegge/beads/internal/storage/versioncontrolops"
     require(os.name == "nt" and capture("go", "env", "GOOS", "GOARCH").splitlines() ==
             ["windows", "amd64"], "native Windows Go")
+    options = {"observe": lambda raw: observe("drive-path", raw)} if observe else {}
     raw = capture("go", "test", "-json", "-tags", "gms_pure_go", "-count=1",
-                  "-run", f"^{name}$", "./internal/storage/versioncontrolops")
-    print(raw)
+                  "-run", f"^{name}$", "./internal/storage/versioncontrolops", **options)
+    if not observe:
+        print(raw)
     events = []
     for line in raw.splitlines():
         row = json.loads(line)
@@ -122,16 +132,18 @@ def drive_path():
             "missing, skipped or repeated drive-path test")
 
 
-def pure(out):
+def pure(out, observe=None):
     hook = "//internal/hooks:hooks_test"
     run("bazel", "build", "--config=js-wasm", hook, *trace(out, "wasm"))
     binary = capture("bazel", "cquery", "--config=js-wasm", "--output=files", hook)
     wrapper = Path(capture("go", "env", "GOROOT")) / "lib/wasm/go_js_wasm_exec"
     name = "TestRunHookReportsUnsupportedExecution"
     text = capture(str(wrapper), str(Path(binary).absolute()), "-test.run", f"^{name}$", "-test.v",
+                   observe=(lambda text: observe("wasm-hook", text)) if observe else None,
                    cwd="internal/hooks", stderr=subprocess.STDOUT,
                    env={k: os.environ[k] for k in ("PATH", "HOME", "BD_DISABLE_METRICS", "BD_DISABLE_EVENT_FLUSH")})
-    print(text)
+    if not observe:
+        print(text)
     require(text.splitlines().count("=== RUN   " + name) == 1 and
             len(re.findall(rf"^--- PASS: {name} \([0-9.]+s\)$", text, re.M)) == 1 and
             not re.search(r"--- (FAIL|SKIP):", text), "wasm hook")
@@ -162,14 +174,14 @@ def cross(out):
     run("./scripts/ci/bazel-release-cross-compile.sh", *trace(out, "cross"))
 
 
-def execute(job):
+def execute(job, observe=None):
     directory = Path(os.environ["RUNNER_TEMP"]) / "hosted"
     if job == WINDOWS:
-        drive_path()
+        drive_path(observe)
     elif job in CONFIG:
         lane(job, directory)
     elif job == "pure":
-        pure(directory)
+        pure(directory, observe)
     elif job == "release-cross":
         cross(directory)
     else:
