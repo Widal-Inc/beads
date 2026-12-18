@@ -57,7 +57,7 @@ chmod +x "$trial/bin/bazel"
 cat > "$trial/local.rc" <<'EOF'
 startup --host_jvm_args=-Xmx4g
 build --jobs=2 --remote_cache= --remote_executor= --disk_cache= --noremote_upload_local_results
-test --strategy=TestRunner=linux-sandbox --sandbox_default_allow_network=false --flaky_test_attempts=1
+test --strategy=TestRunner=linux-sandbox --sandbox_default_allow_network=false
 EOF
 export PATH="$trial/bin:$PATH"
 echo "$trial/bin" >> "$GITHUB_PATH"
