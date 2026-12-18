@@ -40,6 +40,8 @@ def expression_value(expression, context):
 
 
 class WorkflowRouting(unittest.TestCase):
+    intel_pr_jobs = ('check-doc-freshness-platforms', 'pr-preflight-platforms')
+
     def test_fork_variable_and_native_platform_routes(self):
         for name in ('pr.yml', 'pr-risk.yml', 'main.yml', 'release.yml'):
             workflow = yaml.safe_load((ROOT / '.github/workflows' / name).read_text())
@@ -60,7 +62,22 @@ class WorkflowRouting(unittest.TestCase):
                                 actual = expression_value(runner, context) if runner.startswith('${{') else runner
                                 expected = (variable if repository == 'Widal-Inc/beads' and
                                             platform == 'ubuntu-latest' and variable else platform)
+                                if (repository == 'Widal-Inc/beads' and name == 'pr.yml' and
+                                        job_name in self.intel_pr_jobs and platform == 'macos-latest'):
+                                    expected = 'macos-26-intel'
                                 self.assertEqual(actual, expected)
+
+    def test_native_pr_jobs_remain_required(self):
+        jobs = yaml.safe_load((ROOT / '.github/workflows/pr.yml').read_text())['jobs']
+        gate = jobs['ci-gate']
+        env = next(s['env'] for s in gate['steps'] if s.get('name') == 'Evaluate CI gate')
+        for name in self.intel_pr_jobs:
+            key = name.upper().replace('-', '_')
+            self.assertIn(name, gate['needs'])
+            self.assertIn(key, env['CI_GATE_REQUIRED'].split())
+            self.assertEqual(env[key], '${{ needs.' + name + '.result }}')
+            self.assertNotIn('if', jobs[name])
+            self.assertNotIn('continue-on-error', jobs[name])
 
     def test_main_job_families_admit_only_main_and_fork_baseline_pushes(self):
         workflow = yaml.safe_load((ROOT / '.github/workflows/main.yml').read_text())
