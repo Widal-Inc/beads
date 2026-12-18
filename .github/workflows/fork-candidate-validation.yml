@@ -1,0 +1,334 @@
+# Nonpublishing validation for the reviewed fork candidate preparation PR.
+name: Fork candidate validation (no publication)
+'on':
+  pull_request:
+    branches:
+    - baseline/her-551-v1.3.4
+    types:
+    - opened
+    - synchronize
+    - reopened
+    - ready_for_review
+    - closed
+permissions:
+  contents: read
+concurrency:
+  group: fork-candidate-validation-${{ github.event.pull_request.number }}
+  cancel-in-progress: false
+env:
+  BD_DISABLE_METRICS: '1'
+  BD_DISABLE_EVENT_FLUSH: '1'
+jobs:
+  guard:
+    if: ${{ github.repository == 'Widal-Inc/beads' && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == 'Widal-Inc/beads' && github.event.pull_request.base.repo.full_name == 'Widal-Inc/beads' && github.event.pull_request.base.ref == 'baseline/her-551-v1.3.4' && github.event.pull_request.head.ref == 'polecat/wbd-3q2' && !github.event.pull_request.draft && (github.event.action != 'closed' || github.event.pull_request.merged == true) }}
+    runs-on: ${{ vars.CI_RUNNER }}
+    timeout-minutes: 5
+    steps:
+    - name: Capture event head and base once
+      id: identity
+      shell: bash
+      run: |
+        set -euo pipefail
+        python3 - <<'PYEVENT'
+        import json,os,re
+        with open(os.environ['GITHUB_EVENT_PATH']) as f: event=json.load(f)
+        pr=event['pull_request']
+        assert event['action'] in ('opened','synchronize','reopened','ready_for_review','closed')
+        assert event['action']!='closed' or pr['merged'] is True
+        assert pr['head']['repo']['full_name']==pr['base']['repo']['full_name']=='Widal-Inc/beads'
+        assert pr['head']['ref']=='polecat/wbd-3q2'
+        assert pr['base']['ref']=='baseline/her-551-v1.3.4' and not pr['draft']
+        with open(os.environ['GITHUB_OUTPUT'],'a') as f:
+            source=pr['merge_commit_sha'] if event['action']=='closed' else pr['head']['sha']
+            for key,sha in [('source',source),('head',pr['head']['sha']),('base','c7933026814c43fe45c3768d70bea34172b08ddd')]:
+                assert re.fullmatch('[0-9a-f]{40}',sha)
+                f.write(f'{key}={sha}\n')
+        PYEVENT
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        persist-credentials: false
+        fetch-depth: 0
+    - name: Verify recipe and reviewed ancestor
+      env:
+        SOURCE_COMMIT: ${{ steps.identity.outputs.source }}
+        BASE_COMMIT: ${{ steps.identity.outputs.base }}
+        CI_RUNNER: ${{ vars.CI_RUNNER }}
+        HEAD_COMMIT: ${{ steps.identity.outputs.head }}
+      shell: bash
+      run: |
+        set -euo pipefail
+        test "$CI_RUNNER" = ubuntu-24.04
+        test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+        test "$BASE_COMMIT" = c7933026814c43fe45c3768d70bea34172b08ddd
+        git merge-base --is-ancestor "$BASE_COMMIT" "$HEAD_COMMIT"
+        git merge-base --is-ancestor "$HEAD_COMMIT" "$SOURCE_COMMIT"
+        # pull_request runs the merge-ref recipe; require its relevant files to
+        # be identical to the product head, never silently use a different recipe.
+        git diff --exit-code "$SOURCE_COMMIT" "$GITHUB_SHA" -- .github/workflows/fork-candidate-validation.yml scripts/ci/validate-fork-snapshot.py .goreleaser.yml
+        git diff --exit-code "$HEAD_COMMIT" "$SOURCE_COMMIT" -- .github/workflows/fork-candidate-validation.yml scripts/ci/validate-fork-snapshot.py .goreleaser.yml
+    outputs:
+      source: ${{ steps.identity.outputs.source }}
+      base: ${{ steps.identity.outputs.base }}
+      head: ${{ steps.identity.outputs.head }}
+  linux-build:
+    needs: guard
+    runs-on: ${{ vars.CI_RUNNER }}
+    timeout-minutes: 75
+    defaults:
+      run:
+        shell: bash
+        working-directory: candidate
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        persist-credentials: false
+        fetch-depth: 0
+        ref: ${{ needs.guard.outputs.source }}
+        path: candidate
+    - name: Verify pinned product source
+      working-directory: candidate
+      shell: bash
+      run: |
+        set -euo pipefail
+        test "$(git rev-parse HEAD)" = "$SOURCE_COMMIT"
+        test -z "$(git status --porcelain)"
+        git merge-base --is-ancestor "$BASE_COMMIT" HEAD
+    - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e
+      with:
+        go-version-file: candidate/go.mod
+        cache: false
+    - name: Verify Linux runner architecture
+      run: test "$(uname -s)/$(uname -m)" = Linux/x86_64
+    - name: Install cross-compilation toolchains and signing tools
+      timeout-minutes: 13
+      run: |
+        updated=""
+        for attempt in 1 2 3; do
+          if sudo timeout 120 apt-get \
+               -o Acquire::Retries=3 \
+               -o Acquire::http::Timeout=30 \
+               -o Acquire::https::Timeout=30 \
+               update; then
+            updated=yes
+            break
+          fi
+          echo "::warning::apt-get update attempt $attempt failed or timed out"
+          # No backoff after the final attempt - there is nothing left to wait for.
+          if [ "$attempt" -lt 3 ]; then
+            sleep 10
+          fi
+        done
+        # Deliberate best-effort: a stale index still installs these packages
+        # from the runner image cache far more often than not, and failing the
+        # job here would turn a transient mirror outage into a red build. The
+        # warning is what makes the degraded path visible in the job log.
+        if [ -z "$updated" ]; then
+          echo "::warning::apt-get update failed after 3 attempts; proceeding with cached index"
+        fi
+        sudo timeout 300 apt-get install -y gcc-mingw-w64-x86-64 gcc-aarch64-linux-gnu osslsigncode
+    - name: Install go-winres for Windows PE resource embedding
+      run: go install github.com/tc-hib/go-winres@latest
+    - uses: goreleaser/goreleaser-action@f06c13b6b1a9625abc9e6e439d9c05a8f2190e94
+      with:
+        version: v2.20.6
+        install-only: true
+        workdir: candidate
+    - name: Check config and create actual snapshot archives
+      env:
+        BD_RELEASE_OWNER: Widal-Inc
+        GORELEASER_CURRENT_TAG: v1.3.4-widal.2
+      run: |-
+        set -euo pipefail
+        test "$(git rev-parse v1.3.4-widal.2^{commit})" = a660d1a7f8a794c0941bbc6e561fa4c2a04fb18b
+
+        goreleaser --version | tee validation-tool.txt
+        goreleaser check
+        goreleaser release --snapshot --skip=publish --skip=announce --parallelism 1 --timeout 45m
+        git diff --exit-code -- go.mod go.sum
+        git diff -- .goreleaser.yml > dist/validation-config.patch
+        cp validation-tool.txt dist/
+        printf "%s\n" "$SOURCE_COMMIT" > dist/source-commit.txt
+        tar -czf dist/beads_1.3.4-next_contract_corpus.tar.gz -C cmd/bd/protocol/testdata corpus
+        (cd dist && shasum -a 256 beads_1.3.4-next_contract_corpus.tar.gz >> checksums.txt)
+    - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97
+      with:
+        python-version: 3.14.10
+    - name: Verify no ICU runtime dependency on Linux binaries
+      run: |
+        for bin in dist/bd-linux-*/bd; do
+          [ -f "$bin" ] || continue
+          if ldd "$bin" 2>/dev/null | grep -qi icu; then
+            echo "ERROR: $bin has unexpected ICU runtime dependency" >&2
+            ldd "$bin" >&2
+            exit 1
+          fi
+          echo "OK: $bin has no ICU runtime dependency"
+        done
+    - name: Check tracked source inputs after build
+      run: |
+        git diff --exit-code -- .goreleaser.yml go.mod go.sum
+    - name: Record exact recipe and product provenance
+      run: |
+        set -euo pipefail
+        python3 - <<'PYIDENTITY'
+        import json,os,hashlib,subprocess
+        from pathlib import Path
+        files=['.github/workflows/fork-candidate-validation.yml','scripts/ci/validate-fork-snapshot.py','.goreleaser.yml']
+        identity={k:os.environ[k] for k in ['SOURCE_COMMIT','HEAD_COMMIT','BASE_COMMIT','GITHUB_SHA','GITHUB_WORKFLOW_REF','GITHUB_WORKFLOW_SHA','GITHUB_RUN_ID','GITHUB_RUN_ATTEMPT']}
+        identity['recipe_file_sha256']={f:hashlib.sha256(Path(f).read_bytes()).hexdigest() for f in files}
+        identity['go_version']=subprocess.check_output(['go','version'],text=True).strip()
+        Path('dist/provenance.json').write_text(json.dumps(identity,indent=2)+'\n')
+        PYIDENTITY
+    - name: Inspect every archive then smoke native archived bytes
+      env:
+        PLATFORM: linux_amd64
+      run: |
+        set -euo pipefail
+        python3 scripts/ci/validate-fork-snapshot.py dist
+        mv asset-evidence.json native-evidence.json dist/
+    - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+      with:
+        name: snapshot-linux
+        path: candidate/dist/
+        retention-days: 7
+        if-no-files-found: error
+    env:
+      SOURCE_COMMIT: ${{ needs.guard.outputs.source }}
+      BASE_COMMIT: ${{ needs.guard.outputs.base }}
+      HEAD_COMMIT: ${{ needs.guard.outputs.head }}
+  mac-build:
+    needs:
+    - guard
+    - linux-build
+    runs-on: macos-latest
+    timeout-minutes: 75
+    defaults:
+      run:
+        shell: bash
+        working-directory: candidate
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        persist-credentials: false
+        fetch-depth: 0
+        ref: ${{ needs.guard.outputs.source }}
+        path: candidate
+    - name: Verify pinned product source
+      working-directory: candidate
+      shell: bash
+      run: |
+        set -euo pipefail
+        test "$(git rev-parse HEAD)" = "$SOURCE_COMMIT"
+        test -z "$(git status --porcelain)"
+        git merge-base --is-ancestor "$BASE_COMMIT" HEAD
+    - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e
+      with:
+        go-version-file: candidate/go.mod
+        cache: false
+    - name: Verify native macOS runner architecture
+      run: test "$(uname -s)/$(uname -m)" = Darwin/arm64
+    - name: Build darwin/arm64
+      env:
+        CGO_ENABLED: '1'
+        GOARCH: arm64
+        GOOS: darwin
+      run: |
+        go build -tags "gms_pure_go netgo" \
+          -ldflags "-s -w -X main.Version=1.3.4-next -X main.Build=$(git rev-parse --short HEAD) -X main.Commit=$(git rev-parse HEAD) -X main.Branch=$(git branch --show-current)" \
+          -o bd-darwin-arm64 ./cmd/bd
+        ./scripts/verify-cgo.sh bd-darwin-arm64
+        # Verify no ICU runtime dependency leaked through
+        if otool -L bd-darwin-arm64 | grep -qi icu; then
+          echo "ERROR: bd-darwin-arm64 has unexpected ICU runtime dependency" >&2
+          otool -L bd-darwin-arm64 >&2
+          exit 1
+        fi
+        codesign -s - -f bd-darwin-arm64
+    - name: Build darwin/amd64
+      env:
+        CGO_ENABLED: '1'
+        GOARCH: amd64
+        GOOS: darwin
+        CC: clang -arch x86_64
+        CXX: clang++ -arch x86_64
+      run: |
+        go build -tags "gms_pure_go netgo" \
+          -ldflags "-s -w -X main.Version=1.3.4-next -X main.Build=$(git rev-parse --short HEAD) -X main.Commit=$(git rev-parse HEAD) -X main.Branch=$(git branch --show-current)" \
+          -o bd-darwin-amd64 ./cmd/bd
+        ./scripts/verify-cgo.sh bd-darwin-amd64
+        if otool -L bd-darwin-amd64 | grep -qi icu; then
+          echo "ERROR: bd-darwin-amd64 has unexpected ICU runtime dependency" >&2
+          otool -L bd-darwin-amd64 >&2
+          exit 1
+        fi
+        codesign -s - -f bd-darwin-amd64
+    - name: Package archives
+      run: |
+        version="1.3.4-next"
+        for arch in arm64 amd64; do
+          staging="beads_${version}_darwin_${arch}"
+          mkdir -p "$staging"
+          cp "bd-darwin-${arch}" "$staging/bd"
+          cp LICENSE README.md CHANGELOG.md "$staging/"
+          tar -czf "${staging}.tar.gz" -C "$staging" .
+          shasum -a 256 "${staging}.tar.gz" >> darwin-checksums.txt
+        done
+    - name: Collect macOS snapshot archives
+      run: |-
+        set -euo pipefail
+        mkdir -p dist
+        cp beads_1.3.4-next_darwin_*.tar.gz dist/
+        cp darwin-checksums.txt dist/checksums.txt
+        printf "%s\n" "$SOURCE_COMMIT" > dist/source-commit.txt
+    - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97
+      with:
+        python-version: 3.14.10
+    - name: Check tracked source inputs after build
+      run: |
+        git diff --exit-code -- .goreleaser.yml go.mod go.sum
+    - name: Record exact recipe and product provenance
+      run: |
+        set -euo pipefail
+        python3 - <<'PYIDENTITY'
+        import json,os,hashlib,subprocess
+        from pathlib import Path
+        files=['.github/workflows/fork-candidate-validation.yml','scripts/ci/validate-fork-snapshot.py','.goreleaser.yml']
+        identity={k:os.environ[k] for k in ['SOURCE_COMMIT','HEAD_COMMIT','BASE_COMMIT','GITHUB_SHA','GITHUB_WORKFLOW_REF','GITHUB_WORKFLOW_SHA','GITHUB_RUN_ID','GITHUB_RUN_ATTEMPT']}
+        identity['recipe_file_sha256']={f:hashlib.sha256(Path(f).read_bytes()).hexdigest() for f in files}
+        identity['go_version']=subprocess.check_output(['go','version'],text=True).strip()
+        Path('dist/provenance.json').write_text(json.dumps(identity,indent=2)+'\n')
+        PYIDENTITY
+    - name: Inspect every archive then smoke native archived bytes
+      env:
+        PLATFORM: darwin_arm64
+      run: |
+        set -euo pipefail
+        python3 scripts/ci/validate-fork-snapshot.py dist
+        mv asset-evidence.json native-evidence.json dist/
+    - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+      with:
+        name: snapshot-darwin
+        path: candidate/dist/
+        retention-days: 7
+        if-no-files-found: error
+    env:
+      SOURCE_COMMIT: ${{ needs.guard.outputs.source }}
+      BASE_COMMIT: ${{ needs.guard.outputs.base }}
+      HEAD_COMMIT: ${{ needs.guard.outputs.head }}
+  required:
+    if: ${{ always() && (github.repository == 'Widal-Inc/beads' && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == 'Widal-Inc/beads' && github.event.pull_request.base.repo.full_name == 'Widal-Inc/beads' && github.event.pull_request.base.ref == 'baseline/her-551-v1.3.4' && github.event.pull_request.head.ref == 'polecat/wbd-3q2' && !github.event.pull_request.draft && (github.event.action != 'closed' || github.event.pull_request.merged == true)) }}
+    needs:
+    - guard
+    - linux-build
+    - mac-build
+    runs-on: ${{ vars.CI_RUNNER }}
+    timeout-minutes: 5
+    steps:
+    - env:
+        GUARD: ${{ needs.guard.result }}
+        LINUX: ${{ needs.linux-build.result }}
+        MAC: ${{ needs.mac-build.result }}
+      shell: bash
+      run: |
+        set -euo pipefail
+        for result in "$GUARD" "$LINUX" "$MAC"; do test "$result" = success; done

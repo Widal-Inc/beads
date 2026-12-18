@@ -106,8 +106,8 @@ func TestPRWorkflowExercisesWindowsBenchmarkEnvScrubbing(t *testing.T) {
 	workflow := readCIWorkflow(t, "pr.yml")
 	job := workflow.job(t, "pr-preflight-platforms")
 
-	if job.RunsOn != forkMatrixRunner {
-		t.Errorf("pr-preflight-platforms runs-on = %q, want %q", job.RunsOn, forkMatrixRunner)
+	if job.RunsOn != forkPRPlatformRunner {
+		t.Errorf("pr-preflight-platforms runs-on = %q, want %q", job.RunsOn, forkPRPlatformRunner)
 	}
 	if got := job.Strategy.Matrix.OS; !equalStrings(got, []string{"ubuntu-latest", "macos-latest", "windows-latest"}) {
 		t.Errorf("pr-preflight-platforms matrix os = %v, want required three-host matrix", got)
@@ -233,7 +233,7 @@ func TestPRCIGateRequiresGeneratedHookTimeoutProcessBoundary(t *testing.T) {
 
 	workflow := readCIWorkflow(t, "pr.yml")
 	job := workflow.job(t, jobName)
-	if job.RunsOn != forkMatrixRunner || !equalStrings(job.Strategy.Matrix.OS, []string{"ubuntu-latest", "macos-latest", "windows-latest"}) {
+	if job.RunsOn != forkPRPlatformRunner || !equalStrings(job.Strategy.Matrix.OS, []string{"ubuntu-latest", "macos-latest", "windows-latest"}) {
 		t.Errorf("generated-hook process job is not the required three-host matrix: runs-on=%q os=%v", job.RunsOn, job.Strategy.Matrix.OS)
 	}
 	if job.TimeoutMinutes != 20 {
@@ -364,8 +364,8 @@ func TestMacOSTestJobsReuseWorkspaceBDBinary(t *testing.T) {
 func TestPRPreflightPlatformsRunsTestScriptPrebuiltBinaryContract(t *testing.T) {
 	workflow := readCIWorkflow(t, "pr.yml")
 	job := workflow.job(t, "pr-preflight-platforms")
-	if job.RunsOn != forkMatrixRunner {
-		t.Errorf("pr-preflight-platforms runs-on = %q, want %q", job.RunsOn, forkMatrixRunner)
+	if job.RunsOn != forkPRPlatformRunner {
+		t.Errorf("pr-preflight-platforms runs-on = %q, want %q", job.RunsOn, forkPRPlatformRunner)
 	}
 	if job.If != "" || job.TimeoutMinutes != 20 {
 		t.Errorf("pr-preflight-platforms condition/timeout = %q/%d, want unconditional/20",
@@ -401,7 +401,7 @@ func TestRepositoryTextEOLPolicyWorkflow(t *testing.T) {
 	workflow := readCIWorkflow(t, "pr.yml")
 	job := workflow.job(t, "check-doc-freshness-platforms")
 
-	if want := forkMatrixRunner; job.RunsOn != want {
+	if want := forkPRPlatformRunner; job.RunsOn != want {
 		t.Errorf("check-doc-freshness-platforms runs-on = %q, want %q", job.RunsOn, want)
 	}
 	wantMatrix := map[string]string{
@@ -831,8 +831,9 @@ func assertNoUnmanagedGoCacheSteps(t *testing.T, workflows map[string]ciWorkflow
 // expressions: accepting arbitrary variable routing could move macOS or Windows
 // work to Linux, or route another repository to the fork's worker pool.
 const (
-	forkLinuxRunner  = "${{ github.repository == 'Widal-Inc/beads' && vars.CI_RUNNER || 'ubuntu-latest' }}"
-	forkMatrixRunner = "${{ github.repository == 'Widal-Inc/beads' && matrix.os == 'ubuntu-latest' && vars.CI_RUNNER || matrix.os }}"
+	forkPRPlatformRunner = "${{ github.repository == 'Widal-Inc/beads' && (matrix.os == 'ubuntu-latest' && vars.CI_RUNNER || matrix.os == 'macos-latest' && 'macos-26-intel') || matrix.os }}"
+	forkLinuxRunner      = "${{ github.repository == 'Widal-Inc/beads' && vars.CI_RUNNER || 'ubuntu-latest' }}"
+	forkMatrixRunner     = "${{ github.repository == 'Widal-Inc/beads' && matrix.os == 'ubuntu-latest' && vars.CI_RUNNER || matrix.os }}"
 
 	setupGoActionFamily         = "actions/setup-go"
 	setupNodeActionFamily       = "actions/setup-node"

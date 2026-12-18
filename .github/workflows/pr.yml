@@ -453,9 +453,15 @@ jobs:
           path: ${{ runner.temp }}/cli-docs-freshness.patch
           if-no-files-found: ignore
 
+  # These two matrices exercise native OS tools, so the fork can use Intel
+  # macOS when arm64 capacity is scarce. Keep matrix.os for check names and
+  # platform conditions. The separate arm64 archive smoke stays on macos-latest.
   check-doc-freshness-platforms:
     name: Check doc freshness (${{ matrix.os }})
-    runs-on: ${{ github.repository == 'Widal-Inc/beads' && matrix.os == 'ubuntu-latest' && vars.CI_RUNNER || matrix.os }}
+    runs-on: >-
+      ${{ github.repository == 'Widal-Inc/beads' &&
+      (matrix.os == 'ubuntu-latest' && vars.CI_RUNNER ||
+      matrix.os == 'macos-latest' && 'macos-26-intel') || matrix.os }}
     timeout-minutes: 10
     strategy:
       fail-fast: false
@@ -492,7 +498,10 @@ jobs:
 
   pr-preflight-platforms:
     name: PR preflight process (${{ matrix.os }})
-    runs-on: ${{ github.repository == 'Widal-Inc/beads' && matrix.os == 'ubuntu-latest' && vars.CI_RUNNER || matrix.os }}
+    runs-on: >-
+      ${{ github.repository == 'Widal-Inc/beads' &&
+      (matrix.os == 'ubuntu-latest' && vars.CI_RUNNER ||
+      matrix.os == 'macos-latest' && 'macos-26-intel') || matrix.os }}
     timeout-minutes: 20
     strategy:
       fail-fast: false
