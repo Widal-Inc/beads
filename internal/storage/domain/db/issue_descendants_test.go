@@ -26,38 +26,27 @@ func TestBuildDescendantsCTEResolvesEveryDepTargetColumn(t *testing.T) {
 	t.Parallel()
 
 	cols := depTargetColumns(t)
-	// Both dependency-table aliases the walk joins its edge members through.
-	// Each contributes one anchor member and one recursive member.
-	const membersPerAlias = 2
 
 	for _, walkWisps := range []bool{false, true} {
 		aliases := []string{"d"}
 		if walkWisps {
 			aliases = append(aliases, "wd")
 		}
-
 		cte, _ := buildDescendantsCTE("root-1", walkWisps, predBundle{}, predBundle{})
-
-		wantTotal := 0
 		for _, alias := range aliases {
-			qualified := make([]string, 0, len(cols))
+			guard := ""
 			for _, col := range cols {
-				qualified = append(qualified, alias+"."+col)
+				for _, match := range []string{"?", "p.id AND " + alias + ".type = 'parent-child'"} {
+					want := " " + alias + "." + col + " = " + match + guard
+					if got := strings.Count(cte, want); got != 1 {
+						t.Errorf("walkWisps=%v: got %d occurrences of %q, want one in %s", walkWisps, got, want, cte)
+					}
+				}
+				guard += " AND " + alias + "." + col + " IS NULL"
 			}
-			want := "COALESCE(" + strings.Join(qualified, ", ") + ")"
-			if got := strings.Count(cte, want); got != membersPerAlias {
-				t.Errorf("walkWisps=%v: %q on %d edge members, want %d — the %s members do not resolve the parent the way sqlbuild.DepTargetExpr does:\n%s",
-					walkWisps, want, got, membersPerAlias, alias, cte)
-			}
-			wantTotal += membersPerAlias
 		}
-
-		// Every COALESCE in the CTE must be one of the fully-qualified forms
-		// asserted above; a surviving 2-of-3 form would otherwise pass the
-		// counts by sitting on a member the loop never names.
-		if got := strings.Count(cte, "COALESCE("); got != wantTotal {
-			t.Errorf("walkWisps=%v: %d COALESCE expressions, want %d — one resolves a different column set:\n%s",
-				walkWisps, got, wantTotal, cte)
+		if got := strings.Count(cte, "AS via"); got != 2*len(aliases)*(len(cols)+1) {
+			t.Errorf("unexpected number of edge and dotted members: %d", got)
 		}
 	}
 }
@@ -86,7 +75,7 @@ func depTargetColumns(t *testing.T) []string {
 
 // TestGetDescendantsCrossPrefixParent is the behavioural half of
 // TestBuildDescendantsCTEResolvesEveryDepTargetColumn: that test pins the
-// walk's query text, this one pins that the widened COALESCE matches real rows.
+// walk's query text, this one pins that the external target lookup matches real rows.
 // The write path classifies a target by prefix alone (issueops.IsExternalDepTarget),
 // so a parent-child edge between two prefixes lands in depends_on_external even
 // when both ends are local. Before be-qfm the walk coalesced only the issue and
@@ -259,4 +248,52 @@ func (s *testSuite) TestGetDescendantsFilteredByStatus() {
 	}
 	s.ElementsMatch([]string{"bd-f-a", "bd-f-r.1"}, ids,
 		"only open descendants must be returned; the per-level filter must apply across edge and dotted branches")
+}
+
+// The list and tree both follow external parents and mixed-tier edges.
+func (s *testSuite) TestGetDescendantsMixedTypedTargets() {
+	r := s.issueRepo()
+	for _, tc := range []struct {
+		id   string
+		wisp bool
+	}{
+		{"typed-root", false}, {"typed-issue", false}, {"typed-wisp", true},
+		{"typed-back", false}, {"typed-root.1", false}, {"typed-root.2", true},
+		{"typed-root.1.3", false}, {"typed-below-dot", true},
+		{"typed-wisp.4", false}, {"typed-external", false}, {"typed-root.9", false},
+	} {
+		s.Require().NoError(r.Insert(s.Ctx(), newTestIssue(tc.id, tc.id), "tester", domain.InsertIssueOpts{UseWispsTable: tc.wisp}))
+	}
+	for _, e := range []struct{ table, child, col, parent string }{
+		{"dependencies", "typed-issue", "depends_on_issue_id", "typed-root"},
+		{"wisp_dependencies", "typed-wisp", "depends_on_issue_id", "typed-root"},
+		{"dependencies", "typed-back", "depends_on_wisp_id", "typed-wisp"},
+		{"wisp_dependencies", "typed-below-dot", "depends_on_issue_id", "typed-root.1"},
+		{"dependencies", "typed-external", "depends_on_external", "typed-root"},
+		{"dependencies", "typed-root.9", "depends_on_issue_id", "typed-issue"},
+	} {
+		_, err := s.db.ExecContext(s.Ctx(), "INSERT INTO "+e.table+" (id,issue_id,"+e.col+",type,created_by) VALUES (UUID(),?,?,'parent-child','tester')", e.child, e.parent)
+		s.Require().NoError(err)
+	}
+	root := "typed-root"
+	direct, err := r.SearchAcrossIssuesAndWisps(s.Ctx(), "", types.IssueFilter{ParentID: &root, SortBy: "id"})
+	s.Require().NoError(err)
+	ids := func(items []*types.Issue) []string {
+		got := make([]string, len(items))
+		for i, row := range items {
+			got[i] = row.ID
+		}
+		return got
+	}
+	s.Equal([]string{"typed-external", "typed-issue", "typed-root.1", "typed-root.1.3", "typed-root.2", "typed-wisp"}, ids(direct.Items))
+	tree, err := r.GetDescendants(s.Ctx(), root, types.IssueFilter{})
+	s.Require().NoError(err)
+	s.ElementsMatch([]string{"typed-external", "typed-issue", "typed-wisp", "typed-back", "typed-root.1", "typed-root.2", "typed-root.1.3", "typed-below-dot", "typed-wisp.4", "typed-root.9"}, ids(tree))
+	// Filtered-out intermediates still stop traversal, rather than promoting children.
+	_, err = s.db.ExecContext(s.Ctx(), "UPDATE wisps SET status='closed' WHERE id='typed-wisp'")
+	s.Require().NoError(err)
+	open := types.StatusOpen
+	tree, err = r.GetDescendants(s.Ctx(), root, types.IssueFilter{Status: &open})
+	s.Require().NoError(err)
+	s.ElementsMatch([]string{"typed-external", "typed-issue", "typed-root.1", "typed-root.2", "typed-root.1.3", "typed-below-dot", "typed-root.9"}, ids(tree))
 }

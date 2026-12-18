@@ -244,10 +244,9 @@ func TestCursorRealityFloor(t *testing.T) {
 	}
 }
 
-// mockIgnoredCursorRead stands up a database that answers exactly the two
-// queries currentVersion issues for the ignored series before it consults the
-// sentinels: the cursor-table existence probe and the MAX(version) read.
-func mockIgnoredCursorRead(t *testing.T, raw int) *sql.DB {
+// mockIgnoredCursorRead answers the cursor existence and MAX(version) reads
+// and, when applicable, the post-0005 key check. Other probes are stubbed.
+func mockIgnoredCursorRead(t *testing.T, raw int, hasTables bool) *sql.DB {
 	t.Helper()
 	db, mock, err := sqlmock.New()
 	if err != nil {
@@ -255,6 +254,9 @@ func mockIgnoredCursorRead(t *testing.T, raw int) *sql.DB {
 	}
 	expectCursorProbe(mock, "ignored_schema_migrations", true)
 	expectScalar(mock, "SELECT COALESCE(MAX(version), 0) FROM ignored_schema_migrations", "version", raw)
+	if hasTables && raw >= 5 {
+		expectWispDependencyKey(mock)
+	}
 	t.Cleanup(func() {
 		if err := mock.ExpectationsWereMet(); err != nil {
 			t.Errorf("unmet cursor-read expectations: %v", err)
@@ -377,7 +379,7 @@ func TestCurrentVersionClampsToSentinelFloor(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			stubSentinelTables(t, tc.present, nil)
 			stubSentinelColumns(t, tc.columns, nil)
-			db := mockIgnoredCursorRead(t, tc.raw)
+			db := mockIgnoredCursorRead(t, tc.raw, tc.want > 0)
 
 			got, err := ignoredSource.currentVersion(ctx, db)
 			if err != nil {
@@ -739,6 +741,7 @@ func TestMigrationWorkNeededWhenLeaseGrantedNodeAbsent(t *testing.T) {
 	for _, sc := range ignoredSource.sentinelColumns {
 		expectSentinelColumnProbe(mock, sc, true, false)
 	}
+	expectWispDependencyKey(mock)
 
 	needed, err := migrationWorkNeeded(context.Background(), db)
 	if err != nil {
@@ -779,6 +782,7 @@ func TestIgnoredCursorReadWithLeasesAbsentIssuesNoFailingStatement(t *testing.T)
 	for _, sc := range ignoredSource.sentinelColumns {
 		expectSentinelColumnProbe(mock, sc, false, false)
 	}
+	expectWispDependencyKey(mock)
 
 	got, err := ignoredSource.currentVersion(context.Background(), db)
 	if err != nil {
@@ -993,6 +997,7 @@ func TestMigrateStartsAboveTheFloorUnderColumnContradiction(t *testing.T) {
 	for _, sc := range ignoredSource.sentinelColumns {
 		expectSentinelColumnProbe(mock, sc, true, false)
 	}
+	expectWispDependencyKey(mock)
 
 	boom := errors.New("stop here: the applier resumed above the floor")
 	mock.ExpectExec(".*").WillReturnError(boom)
@@ -1026,7 +1031,7 @@ func TestMigrateStartsAboveTheFloorUnderColumnContradiction(t *testing.T) {
 func TestPendingVersionsUnderFloorDoNotReArmAuxMarkers(t *testing.T) {
 	stubSentinelTables(t, allSentinelTables(), nil)
 	stubSentinelColumns(t, map[string]bool{}, nil)
-	db := mockIgnoredCursorRead(t, 11)
+	db := mockIgnoredCursorRead(t, 11, true)
 
 	pending, err := ignoredSource.pendingVersions(context.Background(), db)
 	if err != nil {

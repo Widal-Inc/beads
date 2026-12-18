@@ -512,7 +512,8 @@ func removeID(ids []string, remove string) []string {
 
 // markDirectBlockingDependencySourceInTx marks the source of a new blocking
 // edge blocked when its target is open, and reports whether it flipped the
-// row. The `is_blocked = 0` predicate makes a matched row a changed row, so
+// row. Keep the UPDATE target unaliased (see markBlockedTemplate).
+// The `is_blocked = 0` predicate makes a matched row a changed row, so
 // RowsAffected is the verdict whatever the driver's found-rows mode.
 //
 //nolint:gosec // G201: table names are selected from fixed issue/wisp tables.
@@ -539,10 +540,10 @@ func markDirectBlockingDependencySourceInTx(ctx context.Context, tx *sql.Tx, sou
 			return false, nil
 		}
 		res, err := tx.ExecContext(ctx, fmt.Sprintf(`
-			UPDATE %s s SET s.is_blocked = 1, s.updated_at = s.updated_at
-			WHERE s.id = ?
-			  AND s.is_blocked = 0
-			  AND s.status <> 'closed' AND s.status <> 'pinned'
+			UPDATE %s SET is_blocked = 1, updated_at = updated_at
+			WHERE id = ?
+			  AND is_blocked = 0
+			  AND status <> 'closed' AND status <> 'pinned'
 		`, sourceTable), source)
 		return rowsChanged(res, err)
 	}
@@ -554,10 +555,10 @@ func markDirectBlockingDependencySourceInTx(ctx context.Context, tx *sql.Tx, sou
 	// treat it as an independent rowset, satisfying the restriction. Dolt
 	// accepts both forms, so this is a no-op there.
 	res, err := tx.ExecContext(ctx, fmt.Sprintf(`
-		UPDATE %s s SET s.is_blocked = 1, s.updated_at = s.updated_at
-		WHERE s.id = ?
-		  AND s.is_blocked = 0
-		  AND s.status <> 'closed' AND s.status <> 'pinned'
+		UPDATE %s SET is_blocked = 1, updated_at = updated_at
+		WHERE id = ?
+		  AND is_blocked = 0
+		  AND status <> 'closed' AND status <> 'pinned'
 		  AND EXISTS (
 		    SELECT 1 FROM (
 		      SELECT id, status FROM %s WHERE id = ?

@@ -268,6 +268,10 @@ func (s *DoltStore) runDoltTransactionRecording(ctx context.Context, commitMsg s
 		}
 		defer ignoredCleanup()
 	}
+	defer issueops.ScopeMetadataIndexesTransaction(ctx, regularTx)()
+	if ignoredTx != regularTx {
+		defer issueops.ScopeMetadataIndexesTransaction(ctx, ignoredTx)()
+	}
 	clearJournalScope := issueops.ScopeEventsJournalTransaction(regularTx, journalEnabled)
 	defer clearJournalScope()
 	// Shape counterpart of the activation switch just above (PR A1):
@@ -720,7 +724,7 @@ func (t *doltTransaction) SearchIssues(ctx context.Context, query string, filter
 		tables = issueops.WispsFilterTables
 	}
 
-	whereClauses, args, err := issueops.BuildIssueFilterClauses(query, filter, tables)
+	whereClauses, args, err := issueops.BuildIssueFilterClausesInTx(t.txFor(tables.Main), query, filter, tables)
 	if err != nil {
 		return nil, err
 	}

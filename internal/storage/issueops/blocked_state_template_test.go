@@ -166,7 +166,7 @@ func TestExpandBatchTemplateBindsHeldRowsAfterTheUnion(t *testing.T) {
 			if err != nil {
 				t.Fatalf("expandBatchTemplate: %v", err)
 			}
-			if !strings.Contains(stmt, "AND i.id NOT IN (?)") {
+			if !strings.Contains(stmt, "AND issues.id NOT IN (?)") {
 				t.Errorf("statement does not hold the undecided row out:\n%s", stmt)
 			}
 			var want []interface{}

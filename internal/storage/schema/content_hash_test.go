@@ -155,6 +155,7 @@ func TestMigrationWorkNotNeededWhenContentHashColumnsPresent(t *testing.T) {
 	expectScalar(mock, "SELECT COUNT(*) FROM custom_types", "count", 1)
 	expectScalar(mock, "SELECT COUNT(*) FROM custom_statuses", "count", 1)
 	expectIsBlockedRepairNotOwed(mock)
+	expectRootMetadataCurrent(mock)
 
 	needed, err := migrationWorkNeeded(context.Background(), db)
 	if err != nil {

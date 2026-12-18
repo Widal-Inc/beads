@@ -330,6 +330,7 @@ func (r *dependencySQLRepositoryImpl) ValidateBlockingHierarchy(ctx context.Cont
 }
 
 // markDirectBlockedSource mirrors issueops.markDirectBlockingDependencySourceInTx:
+// Keep the UPDATE target unaliased (see issueops.markBlockedTemplate).
 // is_blocked is derived state, and ready-work queries filter on it directly
 // (is_blocked = 0), so a blocking edge insert must set it on the source row
 // while the target is still open. updated_at is pinned because recomputing
@@ -352,10 +353,10 @@ func (r *dependencySQLRepositoryImpl) markDirectBlockedSource(ctx context.Contex
 
 	//nolint:gosec // G201: sourceTable/targetTable are hardcoded constants
 	_, err := r.runner.ExecContext(ctx, fmt.Sprintf(`
-		UPDATE %s s SET s.is_blocked = 1, s.updated_at = s.updated_at
-		WHERE s.id = ?
-		  AND s.is_blocked = 0
-		  AND s.status <> 'closed' AND s.status <> 'pinned'
+		UPDATE %s SET is_blocked = 1, updated_at = updated_at
+		WHERE id = ?
+		  AND is_blocked = 0
+		  AND status <> 'closed' AND status <> 'pinned'
 		  AND EXISTS (
 		    SELECT 1 FROM %s t
 		    WHERE t.id = ?

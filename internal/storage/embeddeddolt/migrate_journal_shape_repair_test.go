@@ -195,6 +195,17 @@ func TestEmbeddedIgnoredMigration0023NoopsOnHealthyWorkspace(t *testing.T) {
 			t.Errorf("0023 changed %s on a healthy workspace:\nbefore:\n%s\nafter:\n%s", table, before[table], after)
 		}
 	}
+
+	// Resume the same workspace through the remaining migrations. The release
+	// extension must still install its generated column and index in both tiers.
+	if _, err := schema.MigrateUp(ctx, conn); err != nil {
+		t.Fatalf("resume healthy MigrateUp: %v", err)
+	}
+	requireIgnoredCursorAtLatest(t, ctx, conn)
+	for _, table := range []string{"issues", "wisps"} {
+		requireColumnCount(t, ctx, conn, table, "metadata_root_bead_id", 1)
+		requireIndex(t, ctx, conn, table, "idx_"+table+"_root_metadata", 1)
+	}
 }
 
 // errStopAfter0023 aborts the pass right after migration 0023 applies, so a

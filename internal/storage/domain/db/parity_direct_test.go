@@ -572,3 +572,67 @@ func (s *testSuite) TestParitySortTieBreak() {
 		s.Equal(wantLexical, domCounts, "sort=%q (counts): ties must break on id ASC", sortBy)
 	}
 }
+
+// Adding a unique index after the generated root column (as when restoring
+// wisps.arrival_seq) can make Dolt 2.6.0 reject an aliased UPDATE with 1146.
+// Exercise both tables without depending on the order of the drift tests.
+func (s *testSuite) TestBlockedAfterAddingUniqueIndex() {
+	s.parityBase()
+	ctx := s.Ctx()
+	sources := map[string]string{"issues": "bd-probe-issue", "wisps": "bd-probe-wisp"}
+	for table := range sources {
+		_, err := s.db.ExecContext(ctx, "ALTER TABLE "+table+" ADD COLUMN probe_seq BIGINT")
+		s.Require().NoError(err)
+		defer func() {
+			_, err := s.db.ExecContext(ctx, "ALTER TABLE "+table+" DROP COLUMN probe_seq")
+			s.NoError(err)
+		}()
+		_, err = s.db.ExecContext(ctx, "CREATE UNIQUE INDEX uk_probe_seq ON "+table+" (probe_seq)")
+		s.Require().NoError(err)
+	}
+
+	s.seedIssueRow("bd-probe-target")
+	s.seedIssueRow("bd-probe-issue")
+	s.seedWispRow("bd-probe-wisp")
+	for table, id := range sources {
+		_, err := s.db.ExecContext(ctx, "UPDATE "+table+` SET updated_at = '2001-01-01',
+			metadata = JSON_OBJECT('gc.root_bead_id', 'root') WHERE id = ?`, id)
+		s.Require().NoError(err)
+	}
+	check := func(want bool) {
+		for table, id := range sources {
+			var blocked, unchanged bool
+			var root string
+			err := s.db.QueryRowContext(ctx, `SELECT is_blocked, updated_at = '2001-01-01',
+				metadata_root_bead_id FROM `+table+" WHERE id = ?", id).Scan(&blocked, &unchanged, &root)
+			s.Require().NoError(err)
+			s.Equal(want, blocked, "blocked state in %s", table)
+			s.True(unchanged, "timestamp changed in %s", table)
+			s.Equal("root", root, "generated value in %s", table)
+		}
+	}
+
+	s.classicAddDep("bd-probe-issue", "bd-probe-target", types.DepBlocks)
+	r := s.depRepo()
+	opts := domain.DepInsertOpts{UseWispsTable: true}
+	s.Require().NoError(r.Insert(ctx, newDep("bd-probe-wisp", "bd-probe-target", types.DepBlocks), "tester", opts))
+	check(true)
+
+	tx := s.beginClassicTx()
+	defer func() { _ = tx.Rollback() }()
+	for table, id := range sources {
+		_, err := tx.ExecContext(ctx, "UPDATE "+table+" SET is_blocked = 0, updated_at = updated_at WHERE id = ?", id)
+		s.Require().NoError(err)
+	}
+	n, err := issueops.RecomputeAllIsBlockedInTx(ctx, tx)
+	s.Require().NoError(err)
+	s.Require().NoError(tx.Commit())
+	s.EqualValues(2, n)
+	check(true)
+
+	_, err = r.Delete(ctx, "bd-probe-issue", "bd-probe-target", "tester", domain.DepInsertOpts{})
+	s.Require().NoError(err)
+	_, err = r.Delete(ctx, "bd-probe-wisp", "bd-probe-target", "tester", opts)
+	s.Require().NoError(err)
+	check(false)
+}

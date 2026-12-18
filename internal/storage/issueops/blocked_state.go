@@ -389,12 +389,12 @@ const batchScopeSQL = "AND d.issue_id IN (%s)"
 // The batched statements are now built per batch (the exogeneity ids are), so
 // the runner takes the table rather than a finished template.
 type blockedTableSpec struct {
-	table, alias, depTable string
+	table, depTable string
 }
 
 var (
-	issuesBlockedSpec = blockedTableSpec{table: "issues", alias: "i", depTable: "dependencies"}
-	wispsBlockedSpec  = blockedTableSpec{table: "wisps", alias: "w", depTable: "wisp_dependencies"}
+	issuesBlockedSpec = blockedTableSpec{table: "issues", depTable: "dependencies"}
+	wispsBlockedSpec  = blockedTableSpec{table: "wisps", depTable: "wisp_dependencies"}
 )
 
 func markBlockedTemplateForIssues(explained subtreeExplainedParents) string {
@@ -416,30 +416,35 @@ func unmarkBlockedTemplateForWisps(explained subtreeExplainedParents) string {
 // heldOutSQL is the conjunct that keeps a batched statement off the held
 // undecided rows of its chunk: held already-rendered placeholders, bound after
 // the union's ids, or "" for none, which leaves the statement as it was.
-func heldOutSQL(alias string, held int) string {
+func heldOutSQL(table string, held int) string {
 	if held == 0 {
 		return ""
 	}
-	return fmt.Sprintf("\n\t\t  AND %s.id NOT IN (%s)", alias, strings.TrimSuffix(strings.Repeat("?,", held), ","))
+	return fmt.Sprintf("\n\t\t  AND %s.id NOT IN (%s)", table, strings.TrimSuffix(strings.Repeat("?,", held), ","))
 }
 
 // markBlockedTemplate is the batched mark statement for one table: the
 // batch-scoped analog of markAllBlockedSQL. The union is confined to the
-// batch's own dependency rows, so `<alias>.id IN (union)` is exactly the
+// batch's own dependency rows, so `<table>.id IN (union)` is exactly the
 // old correlated disjunction for every id in the batch. It marks none of the
 // held ids (heldOutSQL).
+//
+// Keep the physical name visible on every blocked-state UPDATE. After
+// adding a unique index to a table with the generated root metadata column,
+// Dolt 2.6.0 can fail to resolve that table under an UPDATE alias (1146).
+// The subqueries are independent and can still alias their own inputs.
 //
 //nolint:gosec // G201: the spec's fields are constants from the four callers above.
 func markBlockedTemplate(spec blockedTableSpec, explained subtreeExplainedParents, held int) string {
 	return fmt.Sprintf(`
-		UPDATE %[1]s %[2]s SET %[2]s.is_blocked = 1, %[2]s.updated_at = %[2]s.updated_at
-		WHERE %[2]s.id IN (%%s)
-		  AND %[2]s.is_blocked = 0
-		  AND %[2]s.status <> 'closed' AND %[2]s.status <> 'pinned'
-		  AND %[2]s.id IN (%[3]s)%[4]s
-	`, spec.table, spec.alias,
+		UPDATE %[1]s SET is_blocked = 1, updated_at = updated_at
+		WHERE %[1]s.id IN (%%s)
+		  AND %[1]s.is_blocked = 0
+		  AND %[1]s.status <> 'closed' AND %[1]s.status <> 'pinned'
+		  AND %[1]s.id IN (%[2]s)%[3]s
+	`, spec.table,
 		shouldBeBlockedIDsUnionScopedPrecomputedSQL(spec.depTable, batchScopeSQL, explained),
-		heldOutSQL(spec.alias, held))
+		heldOutSQL(spec.table, held))
 }
 
 // unmarkBlockedTemplate is the batched unmark statement for one table: the
@@ -454,14 +459,14 @@ func markBlockedTemplate(spec blockedTableSpec, explained subtreeExplainedParent
 //nolint:gosec // G201: the spec's fields are constants from the four callers above.
 func unmarkBlockedTemplate(spec blockedTableSpec, explained subtreeExplainedParents, held int) string {
 	return fmt.Sprintf(`
-		UPDATE %[1]s %[2]s SET %[2]s.is_blocked = 0, %[2]s.updated_at = %[2]s.updated_at
-		WHERE %[2]s.id IN (%%s)
-		  AND %[2]s.is_blocked = 1
-		  AND ( %[2]s.status = 'closed' OR %[2]s.status = 'pinned'
-		        OR ( %[2]s.id NOT IN (%[3]s)%[4]s ) )
-	`, spec.table, spec.alias,
+		UPDATE %[1]s SET is_blocked = 0, updated_at = updated_at
+		WHERE %[1]s.id IN (%%s)
+		  AND %[1]s.is_blocked = 1
+		  AND ( %[1]s.status = 'closed' OR %[1]s.status = 'pinned'
+		        OR ( %[1]s.id NOT IN (%[2]s)%[3]s ) )
+	`, spec.table,
 		shouldBeBlockedIDsUnionScopedPrecomputedSQL(spec.depTable, batchScopeSQL, explained),
-		heldOutSQL(spec.alias, held))
+		heldOutSQL(spec.table, held))
 }
 
 // expandBatchTemplate finishes a batched template: every %s takes the batch's
@@ -809,8 +814,8 @@ func runRecomputePassInTx(ctx context.Context, tx DBTX, p recomputePlan, firstPa
 		placeholders, args := buildSQLInClause(chunk.settled)
 		//nolint:gosec // G201: table is one of two constants; only placeholders are formatted in.
 		res, err := tx.ExecContext(ctx, fmt.Sprintf(`
-			UPDATE %[1]s t SET t.is_blocked = 0, t.updated_at = t.updated_at
-			WHERE t.id IN (%[2]s) AND t.is_blocked = 1
+			UPDATE %s SET is_blocked = 0, updated_at = updated_at
+			WHERE id IN (%s) AND is_blocked = 1
 		`, p.spec.table, placeholders), args...)
 		if err != nil {
 			return changed, held, fmt.Errorf("recompute is_blocked (unmark): %w", err)

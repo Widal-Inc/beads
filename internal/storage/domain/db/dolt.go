@@ -4,6 +4,8 @@ import (
 	"context"
 	"fmt"
 	"strings"
+
+	"github.com/steveyegge/beads/internal/storage/issueops"
 )
 
 type DoltVersionControlSQLRepository interface {
@@ -77,6 +79,8 @@ func (i *doltVersionControlSQLRepository) Clone(ctx context.Context, args ...str
 }
 
 func (i *doltVersionControlSQLRepository) call(ctx context.Context, proc string, args ...string) error {
+	// Version-control calls can change the branch or end the SQL snapshot.
+	issueops.InvalidateMetadataIndexesTransaction(i.runner)
 	placeholders := make([]string, len(args))
 	iargs := make([]any, len(args))
 	for j, a := range args {

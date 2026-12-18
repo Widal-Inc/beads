@@ -221,6 +221,12 @@ func (e *RemoteMigrateGateError) IsDataBehind() bool {
 }
 
 func (e *RemoteMigrateGateError) Error() string {
+	if e.CurrentVersion == e.LatestVersion && e.Pending == 1 && e.Decision == gateDecisionSharedNoRemote {
+		return "refusing to install the durable root metadata index on a shared database without migration consent"
+	}
+	if e.CurrentVersion == e.LatestVersion && e.Pending == 1 && e.Decision == "" && e.FallbackReason == "" {
+		return "refusing to install the durable root metadata index on a remote-backed database without designated migrator consent"
+	}
 	unit := "migrations"
 	if e.Pending == 1 {
 		unit = "migration"
@@ -1017,8 +1023,13 @@ func checkRemoteMigrateGateMode(ctx context.Context, db DBConn, remoteName strin
 	if err != nil {
 		return fmt.Errorf("remote-migrate gate: read pending versions: %w", err)
 	}
-	if len(pending) == 0 {
-		return nil // already current — nothing to migrate
+	pendingCount := len(pending)
+	if pendingCount == 0 {
+		needed, err := durableRootMetadataPending(ctx, db)
+		if err != nil || !needed {
+			return err
+		}
+		pendingCount = 1
 	}
 
 	hasRemote, err := anyDoltRemoteConfigured(ctx, db)
@@ -1038,13 +1049,18 @@ func checkRemoteMigrateGateMode(ctx context.Context, db DBConn, remoteName strin
 		// A shared store has co-resident clients whether or not it has a
 		// remote, and migrating promotes the schema cursor for all of them at
 		// once (gastownhall/beads#5920).
-		return sharedNoRemoteGate(current, len(pending))
+		return sharedNoRemoteGate(current, pendingCount)
 	}
 
 	consent := forceOrEnvConsent()
 	if consent.allowed {
-		fmt.Fprint(os.Stderr, remoteBackedConsentWarning(len(pending), consent, proxied))
+		fmt.Fprint(os.Stderr, remoteBackedConsentWarning(pendingCount, consent, proxied))
 		return nil
+	}
+	// The smart gate compares numbered cursors only. It cannot prove
+	// that a peer with the same cursor has installed this extension.
+	if len(pending) == 0 {
+		return &RemoteMigrateGateError{CurrentVersion: current, LatestVersion: LatestVersion(), Pending: pendingCount, Shared: shared, UnrecognizedEnv: consent.unrecognizedEnv}
 	}
 	unrecognizedEnv := consent.unrecognizedEnv
 

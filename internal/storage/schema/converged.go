@@ -55,6 +55,11 @@ func alreadyConverged(ctx context.Context, db DBConn, databaseName string, selec
 		return false, nil
 	}
 
+	// Share the working-set names only inside this read-only check on the
+	// pinned session. The locked path gets the caller's original context.
+	// HEAD, column, root index and marker probes keep their own reads.
+	ctx = withTableListing(ctx)
+
 	// Exactly MigrateUp's own gate, and it runs first: on a fresh or
 	// mid-upgrade database it reports work needed from the cursor probe alone,
 	// before any statement that could fail against a missing table.
@@ -100,14 +105,25 @@ func alreadyConverged(ctx context.Context, db DBConn, databaseName string, selec
 	// from every ignore-filtered dirty guard, yet `bd dolt pull` refuses it
 	// until the locked sweep commits it.
 	//
-	// Three SHOW TABLES listings on the hot path, safe to issue because
-	// selectTargetDatabase has put the session on the target (see
+	// Two HEAD listings plus the working-set listing already held,
+	// safe because selectTargetDatabase has put the session on the target (see
 	// readIgnoredCursorState).
 	state, err := readIgnoredCursorState(ctx, db, qualifier)
 	if err != nil {
 		return false, err
 	}
 	if state.reconcileNeeded() {
+		return false, nil
+	}
+
+	// A peer may have dropped a sentinel or left a scratch table and
+	// released the lock since the first listing. Recheck the names we used
+	// before trusting the lock probe. Any change takes the locked path.
+	unchanged, err := tableListingUnchanged(ctx, db)
+	if err != nil {
+		return false, err
+	}
+	if !unchanged {
 		return false, nil
 	}
 

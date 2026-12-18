@@ -36,6 +36,9 @@ func migrateLostTombstonesUpToFirstApply(t *testing.T, raw int) string {
 			AddRow("content_hash", "char(64)", "YES", "", nil, ""))
 	expectCursorProbe(mock, "ignored_schema_migrations", true)
 	expectScalar(mock, "SELECT COALESCE(MAX(version), 0) FROM ignored_schema_migrations", "version", raw)
+	if raw >= 5 {
+		expectWispDependencyKey(mock)
+	}
 	boom := errors.New("stop here: the replay started")
 	mock.ExpectExec(".*").WillReturnError(boom)
 

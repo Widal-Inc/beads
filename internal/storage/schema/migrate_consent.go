@@ -35,7 +35,7 @@ import (
 // creation principle covers a workspace this invocation just CLONED into
 // existence (`bd init --remote`, `bd bootstrap` sync) — those paths record the
 // consent explicitly, and the #4259 remote-migrate gate still applies to them
-// unchanged. Databases already at this binary's latest version never consult
+// unchanged. Databases with current cursors and the durable root index skip
 // the gate. The ignored (clone-local, dolt_ignored) migration sequence is
 // deliberately NOT gated on its own: it only materializes per-clone
 // bookkeeping tables, refills the clone-local events table from the clone's
@@ -103,6 +103,9 @@ func (e *MigrateConsentError) Error() string {
 // that carry the remedy separately and must not hand an agent a runnable
 // migration (cmd/bd's JSON refusal, whose remedies live in Options).
 func (e *MigrateConsentError) Refusal() string {
+	if e.CurrentVersion == e.LatestVersion && e.Pending == 1 {
+		return "the durable root metadata index needs explicit migration consent"
+	}
 	return fmt.Sprintf(
 		"database schema is at v%d; this bd requires v%d (%d pending migration(s)), and bd no longer migrates a database without explicit consent",
 		e.CurrentVersion, e.LatestVersion, e.Pending)
@@ -146,6 +149,9 @@ func (e *MigrateConsentError) Options() []GateOption {
 
 // UserMessage renders the full operator-facing refusal.
 func (e *MigrateConsentError) UserMessage() string {
+	if e.CurrentVersion == e.LatestVersion && e.Pending == 1 {
+		return e.Refusal() + ". Run `bd migrate schema` to install it. The numbered schema version stays unchanged.\n"
+	}
 	msg := fmt.Sprintf(
 		"This database is at schema v%d; this bd release uses schema v%d.\n"+
 			"bd no longer upgrades a database automatically (see the release notes).\n"+
@@ -190,7 +196,7 @@ func IsMigrateConsentError(err error) bool {
 // checkMigrateConsent refuses an unconsented migration of an existing
 // database. Called at the top of MigrateUp, before any write (dolt_ignore
 // seeding included). Returns nil for a fresh database (version 0), a database
-// with no pending main-sequence migrations, or when consent was given. A
+// with no pending durable migrations, or when consent was given. A
 // database with no pending main-sequence migrations may still carry an owed
 // is_blocked repair; finishing it is the continuation described above.
 func checkMigrateConsent(ctx context.Context, db DBConn) error {
@@ -207,6 +213,13 @@ func checkMigrateConsent(ctx context.Context, db DBConn) error {
 	pending, err := mainSource.pendingVersions(ctx, db)
 	if err != nil {
 		return fmt.Errorf("migrate consent: read pending versions: %w", err)
+	}
+	if len(pending) == 0 {
+		needed, err := durableRootMetadataPending(ctx, db)
+		if err != nil || !needed {
+			return err
+		}
+		return migrateConsentDecision(current, 1)
 	}
 	return migrateConsentDecision(current, len(pending))
 }

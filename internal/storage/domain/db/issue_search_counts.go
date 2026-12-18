@@ -188,7 +188,7 @@ func (r *issueSQLRepositoryImpl) searchTableWithCounts(ctx context.Context, quer
 	}
 
 	plan := buildLabelDrivenSearch(filter, tables)
-	whereClauses, args, err := buildIssueFilterClauses(query, plan.Filter, tables)
+	whereClauses, args, err := issueops.BuildIssueFilterClausesInTx(r.runner, query, plan.Filter, tables)
 	if err != nil {
 		return domain.SearchCountsPage{}, err
 	}
@@ -258,7 +258,7 @@ func labelJoinsMatchPredicate(filter types.IssueFilter) bool {
 }
 
 func (r *issueSQLRepositoryImpl) runFilterSearchQuery(ctx context.Context, query string, filter types.IssueFilter, tables filterTables, includeWispReverseDeps bool) ([]*types.IssueWithCounts, error) {
-	whereClauses, args, err := buildIssueFilterClauses(query, filter, tables)
+	whereClauses, args, err := issueops.BuildIssueFilterClausesInTx(r.runner, query, filter, tables)
 	if err != nil {
 		return nil, err
 	}

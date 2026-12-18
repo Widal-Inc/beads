@@ -62,8 +62,8 @@ func TestReopenIssueInTxRetriesConditionalUpdateWhenLatestStatusIsCustomDone(t *
 	// undecided-row read runs before the mark and unmark.
 	mock.ExpectQuery(`(?s)COUNT\(CASE WHEN d\.type = 'parent-child' THEN d\.depends_on_issue_id END\)`).
 		WillReturnRows(sqlmock.NewRows([]string{"i", "w", "dangling"}).AddRow(0, 0, 0))
-	mock.ExpectExec(`(?s)UPDATE issues i SET`).WillReturnResult(sqlmock.NewResult(0, 0))
-	mock.ExpectExec(`(?s)UPDATE issues i SET`).WillReturnResult(sqlmock.NewResult(0, 0))
+	mock.ExpectExec(`(?s)UPDATE issues SET is_blocked = 1, updated_at = updated_at WHERE issues\.id IN`).WillReturnResult(sqlmock.NewResult(0, 0))
+	mock.ExpectExec(`(?s)UPDATE issues SET is_blocked = 0, updated_at = updated_at WHERE issues\.id IN`).WillReturnResult(sqlmock.NewResult(0, 0))
 	mock.ExpectRollback()
 
 	result, err := ReopenIssueInTx(context.Background(), tx, id, "", "tester")

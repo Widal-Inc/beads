@@ -877,11 +877,11 @@ func TestAlreadyConvergedDeclinesOnALegacyTrackedCursor(t *testing.T) {
 	db, mock := newMockDB(t)
 
 	expectCurrentDatabase(mock, "testdb")
-	expectNoMigrationWorkNeeded(mock)
+	expectProbeFindsNoWork(mock)
 	expectDoltIgnoreRead(mock, unqualifiedDoltIgnore, seededIgnorePatterns(LatestVersion()))
 	expectHeadTableProbe(mock, "", ignoredSource.cursorTable, true)
 	expectIgnoreResolution(mock, "", ignoredSource.cursorTable, exactlyIgnored(true))
-	expectScratchProbes(mock, "", false, false)
+	expectHeadTableProbe(mock, "", ignoredCursorUntrackTempTable, false)
 
 	converged, err := alreadyConverged(context.Background(), db, "testdb", nil)
 	if err != nil {
@@ -905,10 +905,9 @@ func TestAlreadyConvergedDeclinesOnASurvivingScratchTable(t *testing.T) {
 	db, mock := newMockDB(t)
 
 	expectCurrentDatabase(mock, "testdb")
-	expectNoMigrationWorkNeeded(mock)
+	expectProbeFindsNoWork(mock, ignoredCursorUntrackTempTable)
 	expectDoltIgnoreRead(mock, unqualifiedDoltIgnore, seededIgnorePatterns(LatestVersion()))
 	expectHeadTableProbe(mock, "", ignoredSource.cursorTable, false)
-	expectScratchProbes(mock, "", true, false)
 
 	converged, err := alreadyConverged(context.Background(), db, "testdb", nil)
 	if err != nil {
@@ -944,9 +943,10 @@ func TestAlreadyConvergedDeclinesOnAScratchPendingDeletionAtHead(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			db, mock := newMockDB(t)
 			tt.prime(mock)
-			expectNoMigrationWorkNeeded(mock)
+			expectProbeFindsNoWork(mock)
 			expectDoltIgnoreRead(mock, tt.ignore, seededIgnorePatterns(LatestVersion()))
-			expectIgnoredCursorGateScratchAtHead(mock, tt.qualifier)
+			expectHeadTableProbe(mock, tt.qualifier, ignoredSource.cursorTable, false)
+			expectHeadTableProbe(mock, tt.qualifier, ignoredCursorUntrackTempTable, true)
 
 			converged, err := alreadyConverged(context.Background(), db, "testdb", tt.selector)
 			if err != nil {
@@ -968,10 +968,9 @@ func TestAlreadyConvergedFailsClosedOnAnUnreadableScratchHeadProbe(t *testing.T)
 	db, mock := newMockDB(t)
 
 	expectCurrentDatabase(mock, "testdb")
-	expectNoMigrationWorkNeeded(mock)
+	expectProbeFindsNoWork(mock)
 	expectDoltIgnoreRead(mock, unqualifiedDoltIgnore, seededIgnorePatterns(LatestVersion()))
 	expectHeadTableProbe(mock, "", ignoredSource.cursorTable, false)
-	expectShowTable(mock, ignoredCursorUntrackTempTable, false)
 	mock.ExpectQuery(regexp.QuoteMeta("SHOW TABLES AS OF 'HEAD' LIKE '" + ignoredCursorUntrackTempTable + "'")).
 		WillReturnError(sql.ErrConnDone)
 
@@ -1001,11 +1000,11 @@ func TestAlreadyConvergedAcceptsATrackedCursorTheOperatorUnignored(t *testing.T)
 	db, mock := newMockDB(t)
 
 	expectCurrentDatabase(mock, "testdb")
-	expectNoMigrationWorkNeeded(mock)
+	expectProbeFindsNoWork(mock)
 	expectDoltIgnoreRead(mock, unqualifiedDoltIgnore, seededIgnorePatterns(LatestVersion()))
 	expectHeadTableProbe(mock, "", ignoredSource.cursorTable, true)
 	expectIgnoreResolution(mock, "", ignoredSource.cursorTable, exactlyIgnored(false))
-	expectScratchProbes(mock, "", false, false)
+	expectHeadTableProbe(mock, "", ignoredCursorUntrackTempTable, false)
 	expectMigrationLockProbe(mock, "testdb", 1)
 
 	converged, err := alreadyConverged(context.Background(), db, "testdb", nil)
@@ -1025,7 +1024,7 @@ func TestAlreadyConvergedFailsClosedOnAnUnreadableHeadProbe(t *testing.T) {
 	db, mock := newMockDB(t)
 
 	expectCurrentDatabase(mock, "testdb")
-	expectNoMigrationWorkNeeded(mock)
+	expectProbeFindsNoWork(mock)
 	expectDoltIgnoreRead(mock, unqualifiedDoltIgnore, seededIgnorePatterns(LatestVersion()))
 	mock.ExpectQuery(regexp.QuoteMeta("SHOW TABLES AS OF 'HEAD'")).
 		WillReturnError(sql.ErrConnDone)
@@ -1045,11 +1044,11 @@ func TestAlreadyConvergedKeepsTheLockProbeLast(t *testing.T) {
 	db, mock := newMockDB(t)
 
 	expectCurrentDatabase(mock, "testdb")
-	expectNoMigrationWorkNeeded(mock)
+	expectProbeFindsNoWork(mock)
 	expectDoltIgnoreRead(mock, unqualifiedDoltIgnore, seededIgnorePatterns(LatestVersion()))
 	expectHeadTableProbe(mock, "", ignoredSource.cursorTable, true)
 	expectIgnoreResolution(mock, "", ignoredSource.cursorTable, exactlyIgnored(true))
-	expectScratchProbes(mock, "", false, false)
+	expectHeadTableProbe(mock, "", ignoredCursorUntrackTempTable, false)
 
 	if _, err := alreadyConverged(context.Background(), db, "testdb", nil); err != nil {
 		t.Fatalf("alreadyConverged() error = %v", err)
