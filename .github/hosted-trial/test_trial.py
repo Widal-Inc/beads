@@ -8,6 +8,7 @@ import json
 from pathlib import Path
 import re
 import subprocess
+import sys
 import tempfile
 import unittest
 from unittest import mock
@@ -39,6 +40,64 @@ def context():
                RUNNER_ARCH="X64", RUNNER_OS="Linux", GITHUB_BASE_REF=pr["base"]["ref"],
                OPT_IN=f"15:{base}:{head}")
     return event, env, f"{merge} {tree} {base} {head}"
+
+
+class NetworkProbe(unittest.TestCase):
+    loopback = {"ifname": "lo", "flags": ["LOOPBACK", "UP", "LOWER_UP"], "operstate": "UNKNOWN"}
+    unreachable = "RTNETLINK answers: Network is unreachable"
+
+    def setUp(self):
+        # Run the generated probe with a simulated host sysfs view and ip. Never run setup,
+        # unshare, or a route query against the machine hosting these tests.
+        tmp = tempfile.TemporaryDirectory(dir=".")
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name).resolve()
+        (self.root / "python3").symlink_to(sys.executable)
+        (self.root / "bash").symlink_to("/bin/bash")
+        ls = self.root / "ls"
+        ls.write_text('#!/bin/sh\necho "eth0 lo"\n')
+        ls.chmod(0o700)
+        self.probe = self.root / "probe"
+        setup = (HERE / "setup.sh").read_text()
+        body = setup.split("""cat > "$trial/probe" <<'EOF'\n""", 1)[1]
+        self.probe.write_text(body.split("\nEOF\n", 1)[0] + "\n")
+        self.probe.chmod(0o700)
+        ip = self.root / "ip"
+        ip.write_text("""#!/bin/sh
+case "$*" in
+  "-j link show") echo "$LINKS"; printf %s "$LINK_ERROR" >&2; exit "$LINK_RC" ;;
+  "route get 1.1.1.1") printf %s "$ROUTE"; echo "$ROUTE_ERROR" >&2; exit "$ROUTE_RC" ;;
+  *) exit 127 ;;
+esac
+""")
+        ip.chmod(0o700)
+
+    def run_probe(self, **changes):
+        env = dict(PATH=str(self.root), LINKS=json.dumps([self.loopback]), LINK_RC="0",
+                   ROUTE_RC="2", ROUTE_ERROR=self.unreachable)
+        return subprocess.run([self.probe], env={**env, **changes}, capture_output=True)
+
+    def test_isolated_loopback(self):
+        result = self.run_probe()
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_invalid_links(self):
+        for rows in ([], [self.loopback, {"ifname": "eth0"}], [dict(self.loopback, ifname="eth0")],
+                     [dict(self.loopback, flags=["LOOPBACK", "LOWER_UP"])],
+                     [dict(self.loopback, flags=["UP"])], [dict(self.loopback, flags="LOOPBACK UP")],
+                     [dict(self.loopback, flags=["LOOPBACK", "UP", None])], [{}], self.loopback):
+            with self.subTest(rows=rows):
+                self.assertNotEqual(self.run_probe(LINKS=json.dumps(rows)).returncode, 0)
+
+    def test_tool_and_route_failures(self):
+        duplicate = '[{"ifname":"eth0","ifname":"lo","flags":["UP","LOOPBACK"]}]'
+        nonfinite = json.dumps([dict(self.loopback, mtu=float("nan"))])
+        for changes in (dict(LINKS="["), dict(LINKS=duplicate), dict(LINKS=nonfinite), dict(LINK_RC="1"),
+                        dict(LINK_ERROR="incomplete"), dict(ROUTE="unexpected output"),
+                        dict(ROUTE_RC="0", ROUTE="1.1.1.1 dev eth0", ROUTE_ERROR=""),
+                        dict(ROUTE_RC="1"), dict(ROUTE_ERROR="Operation not permitted")):
+            with self.subTest(changes=changes):
+                self.assertNotEqual(self.run_probe(**changes).returncode, 0)
 
 
 class Routing(unittest.TestCase):

@@ -17,7 +17,7 @@ SOURCES = {
     ".github/hosted-trial/identity.py": "9b0bb92ff4cc26251a4a012c7530b78877f95da0d12df643aa62f102e6684b77",
     ".github/hosted-trial/run.py": "86485333b50b03179a11e20c4c4030d1b3326d0d8a2b1e955585880cfea7c677",
     ".github/hosted-trial/verify.py": "a2dc3527dc998a2ce02524d5f6084614623ed36206fd50f4e4cc32b99de3fcc6",
-    ".github/hosted-trial/setup.sh": "ab307b220626c90872b5679380a6b7d961743754672b5e71397ec85c3c03f6a6",
+    ".github/hosted-trial/setup.sh": "bdddfe64a881e363e6c7fae1e070c5e1020cc81aa9a7a71a3977b044bf5ad484",
     ".github/workflows/pr.yml": PR,
     "tools/bazel/dolt.bzl": "a95329f5131a74db23143331ed310be744cbe03ab974a67d86414026f42a598d",
     "tools/bazel/test_env.sh": "8bb3e5f57e2d8816753a4e0e9f08be5d64e51b89bde61d0d799f3bf04e1dd3d0",

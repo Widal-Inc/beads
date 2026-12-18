@@ -4,11 +4,41 @@ set -euo pipefail
 trial="$RUNNER_TEMP/hosted"
 mkdir -p "$trial/bin"
 cat > "$trial/probe" <<'EOF'
-#!/usr/bin/env bash
-set -eu
-[[ "$(ls /sys/class/net)" == lo ]]
-ip link show lo | grep -q 'UP'
-if ip route get 1.1.1.1 2>/dev/null; then exit 1; fi
+#!/usr/bin/env python3
+import json
+import os
+import subprocess
+
+
+def unique_fields(pairs):
+    fields = dict(pairs)
+    if len(fields) != len(pairs):
+        raise ValueError("duplicate link field")
+    return fields
+
+
+def invalid_constant(value):
+    raise ValueError(f"invalid JSON constant {value}")
+
+
+# An inherited sysfs mount can still list the host's interfaces. Ask
+# netlink for the links visible in the probe's own network namespace.
+os.environ["LC_ALL"] = "C"
+links = subprocess.run(["ip", "-j", "link", "show"], check=True, capture_output=True)
+rows = json.loads(links.stdout, object_pairs_hook=unique_fields, parse_constant=invalid_constant)
+if links.stderr or not isinstance(rows, list) or len(rows) != 1 or not isinstance(rows[0], dict):
+    raise SystemExit("expected exactly one network interface")
+flags = rows[0].get("flags")
+if (rows[0].get("ifname") != "lo" or not isinstance(flags, list)
+        or not all(isinstance(flag, str) for flag in flags)
+        or not {"LOOPBACK", "UP"}.issubset(flags)):
+    raise SystemExit("expected an active loopback interface")
+
+# A failed lookup proves isolation only for the expected kernel error.
+route = subprocess.run(["ip", "route", "get", "1.1.1.1"], capture_output=True)
+if (route.returncode != 2 or route.stdout
+        or route.stderr.strip() != b"RTNETLINK answers: Network is unreachable"):
+    raise SystemExit("could not confirm absence of an external route")
 EOF
 chmod +x "$trial/probe"
 unshare --user --map-root-user --net -- bash -ec 'ip link set lo up; exec "$1"' probe "$trial/probe"
