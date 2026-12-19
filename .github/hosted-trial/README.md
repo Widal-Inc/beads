@@ -75,8 +75,8 @@ Every Linux build VM repeats the resource and isolation checks. Require at least
 two CPUs in the affinity mask, 7 GiB available RAM, 14 GB free and 250,000
 free inodes on each relevant filesystem. Bazel uses a 4 GiB JVM heap limit,
 two jobs and one concurrent test. Each test runs once: the setup passes no
-retry flag, because the repository policy suite rejects `--flaky_test_attempts`
-anywhere under `.github`, and Bazel's default is a single attempt for any
+retry option, because the repository policy suite rejects any Bazel retry
+option anywhere under `.github`, and Bazel's default is a single attempt for any
 target not marked flaky (the run also refuses flaky targets). Require unprivileged user and network
 namespaces and a loopback-only linux-sandbox probe. Never elevate privileges
 or relax isolation to get a pass. This is test network isolation. Setup,
