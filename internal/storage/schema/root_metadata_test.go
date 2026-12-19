@@ -158,3 +158,20 @@ func TestRootMetadataRefusesIncompatibleShapeBeforeMarker(t *testing.T) {
 		})
 	}
 }
+
+// A database ahead of this binary is refused by the forward-drift check that
+// follows the gate; the gate must not read the root metadata index first.
+func TestRootMetadataGateDoesNotProbeAnAheadDatabase(t *testing.T) {
+	db, mock, err := sqlmock.New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	needed, err := durableRootMetadataPending(t.Context(), db, LatestVersion()+1)
+	if err != nil || needed {
+		t.Fatalf("ahead database: needed = %v, err = %v; want false, nil", needed, err)
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatal(err)
+	}
+}

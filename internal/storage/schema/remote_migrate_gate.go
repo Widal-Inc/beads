@@ -1025,7 +1025,7 @@ func checkRemoteMigrateGateMode(ctx context.Context, db DBConn, remoteName strin
 	}
 	pendingCount := len(pending)
 	if pendingCount == 0 {
-		needed, err := durableRootMetadataPending(ctx, db)
+		needed, err := durableRootMetadataPending(ctx, db, current)
 		if err != nil || !needed {
 			return err
 		}

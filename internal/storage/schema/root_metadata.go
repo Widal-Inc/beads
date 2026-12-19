@@ -51,7 +51,14 @@ func pendingRootMetadataMigrations(ctx context.Context, db DBConn) ([]string, er
 
 // A durable extension needs the same consent as numbered main DDL. Never
 // synthesize a version for it. Clone-local work alone needs no consent.
-func durableRootMetadataPending(ctx context.Context, db DBConn) (bool, error) {
+//
+// A database whose numbered version is ahead of this binary is refused by the
+// forward-drift check that follows the gate, so it is not probed here: the
+// refusal must come first and the gate must not add reads before it.
+func durableRootMetadataPending(ctx context.Context, db DBConn, current int) (bool, error) {
+	if current > LatestVersion() {
+		return false, nil
+	}
 	present, err := issueops.RootMetadataIndexPresent(ctx, db, "issues")
 	if err != nil {
 		return false, fmt.Errorf("checking durable root metadata index: %w", err)

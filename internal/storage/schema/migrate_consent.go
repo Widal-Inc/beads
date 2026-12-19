@@ -215,7 +215,7 @@ func checkMigrateConsent(ctx context.Context, db DBConn) error {
 		return fmt.Errorf("migrate consent: read pending versions: %w", err)
 	}
 	if len(pending) == 0 {
-		needed, err := durableRootMetadataPending(ctx, db)
+		needed, err := durableRootMetadataPending(ctx, db, current)
 		if err != nil || !needed {
 			return err
 		}
