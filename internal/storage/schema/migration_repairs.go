@@ -3,6 +3,7 @@ package schema
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 
 	"github.com/steveyegge/beads/internal/storage/depid"
@@ -37,10 +38,60 @@ var preMigrationRepairs = map[repairKey]func(context.Context, DBConn) error{
 	{"schema_migrations", 53}:         repairV53RigAndSplitTargets,
 	{"schema_migrations", 58}:         repairWispDependenciesForwardShape,
 	{"schema_migrations", 75}:         recordIsBlockedRepairOwed,
+	{"ignored_schema_migrations", 3}:  checkWispSplitStart,
+	{"ignored_schema_migrations", 4}:  checkWispSplitComplete,
+	{"ignored_schema_migrations", 5}:  checkWispSplitComplete,
 	{"ignored_schema_migrations", 7}:  ensureWispIsBlockedForRecompute,
 	{"ignored_schema_migrations", 15}: ensureWispIsBlockedForRecompute,
 	{"ignored_schema_migrations", 31}: seedEventsFromPreflipHistory,
 	{"ignored_schema_migrations", 32}: repairIsBlockedFlags,
+}
+
+var errIncompleteWispSplit = errors.New("incomplete wisp_dependencies target split: preserve the clone-local tables and restore a consistent pre-migration backup before retrying")
+
+// 0003 decides the entire split by the presence of depends_on_wisp_id.
+// A crash after its ADDs can leave the only target in a physical
+// depends_on_id. Never let a retry record 0003, advance past an already
+// recorded 0003, or let 0005 drop that column. A valid intermediate table
+// has a *generated* depends_on_id, while newer tables already have id.
+func checkWispSplitStart(ctx context.Context, db DBConn) error {
+	return checkWispSplit(ctx, db, true)
+}
+
+func checkWispSplitComplete(ctx context.Context, db DBConn) error {
+	return checkWispSplit(ctx, db, false)
+}
+
+func checkWispSplit(ctx context.Context, db DBConn, allowLegacy bool) error {
+	cols, err := guardColumnsOf(ctx, db, wispDepTable)
+	if err != nil {
+		return err
+	}
+	targets := wispDependenciesSplitTargetColumns()
+	present := 0
+	for _, col := range targets {
+		if hasColumnFold(cols, col.name) {
+			present++
+		}
+	}
+	legacy := hasColumnFold(cols, "depends_on_id")
+	keyed := hasColumnFold(cols, "id")
+	if allowLegacy && legacy && !keyed && present == 0 {
+		return nil
+	}
+	if present != len(targets) || legacy == keyed {
+		return errIncompleteWispSplit
+	}
+	if legacy {
+		generated, err := wispDepHasStoredGeneratedDependsOnID(ctx, db)
+		if err != nil {
+			return err
+		}
+		if !generated {
+			return errIncompleteWispSplit
+		}
+	}
+	return nil
 }
 
 // preMigrationRepair dispatches any repair registered for (source, version).

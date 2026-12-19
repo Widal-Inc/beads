@@ -174,7 +174,7 @@ func runFilterSearchQueryInTx(ctx context.Context, tx *sql.Tx, query string, fil
 		}
 	}
 
-	whereClauses, args, err := BuildIssueFilterClauses(query, filter, tables)
+	whereClauses, args, err := BuildIssueFilterClausesInTx(tx, query, filter, tables)
 	if err != nil {
 		return nil, err
 	}

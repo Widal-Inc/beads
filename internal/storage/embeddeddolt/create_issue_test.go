@@ -919,6 +919,52 @@ func TestCreateIssues(t *testing.T) {
 		te.assertRowNotExists(t, ctx, "issues", "mx-wisp-1")
 	})
 
+	// A dependency imported from a JSONL carries the source's offset ("+01:00").
+	// The stored created_at must be that instant in UTC, not the local hour read
+	// back as if it were UTC; the issue's own timestamps already behave so. The
+	// zone is fixed in the value, so the test does not depend on the host's TZ.
+	t.Run("dependency_created_at_keeps_the_instant_of_a_non_utc_stamp", func(t *testing.T) {
+		te := newTestEnv(t, "dz")
+		ctx := t.Context()
+
+		cet := time.FixedZone("CET", 3600)
+		depStamp := time.Date(2020, 1, 1, 1, 0, 2, 0, cet) // 2020-01-01T00:00:02Z
+
+		for _, tc := range []struct {
+			name, source, target, depTable string
+			ephemeral                      bool
+		}{
+			{"regular", "dz-source", "dz-target", "dependencies", false},
+			{"wisp", "dz-wisp-source", "dz-wisp-target", "wisp_dependencies", true},
+		} {
+			source := &types.Issue{
+				ID: tc.source, Title: "Source", Status: types.StatusOpen, Priority: 2,
+				IssueType: types.TypeTask, Ephemeral: tc.ephemeral,
+				CreatedAt: time.Date(2020, 1, 1, 1, 0, 1, 0, cet),
+				Dependencies: []*types.Dependency{{
+					DependsOnID: tc.target,
+					Type:        types.DepBlocks,
+					CreatedAt:   depStamp,
+					CreatedBy:   "importer",
+				}},
+			}
+			target := &types.Issue{
+				ID: tc.target, Title: "Target", Status: types.StatusOpen, Priority: 2,
+				IssueType: types.TypeTask, Ephemeral: tc.ephemeral,
+			}
+			if err := te.store.CreateIssues(ctx, []*types.Issue{source, target}, "tester"); err != nil {
+				t.Fatalf("%s: CreateIssues: %v", tc.name, err)
+			}
+			var stored string
+			te.queryScalar(t, ctx,
+				fmt.Sprintf("SELECT CAST(created_at AS CHAR) FROM %s WHERE issue_id = ?", tc.depTable),
+				[]any{tc.source}, &stored)
+			if want := "2020-01-01 00:00:02"; !strings.HasPrefix(stored, want) {
+				t.Errorf("%s dependency created_at = %q, want the UTC instant %q (the +01:00 wall clock must not be stored as UTC)", tc.name, stored, want)
+			}
+		}
+	})
+
 	t.Run("rejects_regular_to_wisp_batch_dependency", func(t *testing.T) {
 		te := newTestEnv(t, "rw")
 		ctx := t.Context()

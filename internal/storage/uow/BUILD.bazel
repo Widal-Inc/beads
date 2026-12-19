@@ -160,6 +160,7 @@ go_test(
         "lostupdate_dolt_test.go",
         "memories_contract_test.go",
         "metadata_cas_contract_test.go",
+        "metadata_index_scope_test.go",
         "metadata_patch_dolt_test.go",
         "molecule_contract_test.go",
         "notifying_integration_test.go",

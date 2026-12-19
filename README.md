@@ -134,6 +134,16 @@ binary and run `bd bootstrap`. See the full
 [upgrade guide](https://beads.gascity.com/getting-started/upgrading)
 or [docs/getting-started/installation.md](docs/getting-started/installation.md#updating-bd).
 
+This fork also indexes `gc.root_bead_id` on issues and wisps. The index
+uses separate migration markers, so an existing database at the latest
+numbered schema can still need `bd migrate schema`. On a remote-backed
+database only the designated migrator should run `bd migrate schema --force`
+after syncing and backing up. The durable marker travels with the issues
+table. Each clone builds its own wisp index. A read transaction checks
+each tier on its first equality filter for `gc.root_bead_id`. Reads use
+the JSON field alone when the marker or index definition cannot be verified.
+Migration stops if an existing column or index has an incompatible definition.
+
 ### Security And Verification
 
 Command and credential-target settings must come from your shell environment or

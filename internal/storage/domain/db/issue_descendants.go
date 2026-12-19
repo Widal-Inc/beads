@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/steveyegge/beads/internal/storage/dberrors"
+	"github.com/steveyegge/beads/internal/storage/issueops"
 	"github.com/steveyegge/beads/internal/types"
 )
 
@@ -41,7 +42,7 @@ func (r *issueSQLRepositoryImpl) GetDescendants(ctx context.Context, rootID stri
 	levelFilter.Limit = 0
 	levelFilter.Offset = 0
 
-	issueWhereClauses, issueArgs, err := buildIssueFilterClauses("", levelFilter, issuesFilterTables)
+	issueWhereClauses, issueArgs, err := issueops.BuildIssueFilterClausesInTx(r.runner, "", levelFilter, issuesFilterTables)
 	if err != nil {
 		return nil, fmt.Errorf("descendants: issues filter: %w", err)
 	}
@@ -62,7 +63,7 @@ func (r *issueSQLRepositoryImpl) GetDescendants(ctx context.Context, rootID stri
 	var wispWhereClauses []string
 	var wispArgs []any
 	if walkWisps {
-		wispWhereClauses, wispArgs, err = buildIssueFilterClauses("", levelFilter, wispsFilterTables)
+		wispWhereClauses, wispArgs, err = issueops.BuildIssueFilterClausesInTx(r.runner, "", levelFilter, wispsFilterTables)
 		if err != nil {
 			return nil, fmt.Errorf("descendants: wisps filter: %w", err)
 		}
@@ -111,26 +112,10 @@ func (r *issueSQLRepositoryImpl) GetDescendants(ctx context.Context, rootID stri
 // Filter predicates are hoisted into named matches CTEs (see predBundle) to
 // dodge a dolt 2.1.6 analyzer bug.
 //
-// Edge members resolve the parent across all three typed target columns, the
-// same set and precedence as depTargetExpr / sqlbuild.DepTargetExpr and as the
-// classic ParentID filter this walk mirrors. Until be-qfm they named only
-// depends_on_issue_id and depends_on_wisp_id, so a child whose parent is
-// recorded in depends_on_external (a cross-prefix or foreign-repo parent) was
-// invisible to GetDescendants while the classic filter matched it;
-// ck_dep_one_target (migration 0041) leaves exactly one target column set, so
-// those rows coalesced to NULL and no edge ever matched. Adding the column is
-// therefore strictly additive. TestBuildDescendantsCTEResolvesEveryDepTargetColumn
-// binds this expression to sqlbuild.DepTargetExpr so the two cannot drift again.
-//
-// These members still join the frontier through that COALESCE, which is the
-// shape sqlbuild.DescendantWalkQuery was reshaped away from in be-qfm because
-// Dolt cannot probe idx_dep_type_* through it. Migrating this walk to the same
-// per-(table, column) member form is deliberately NOT done here: it is a
-// different query — (id, src, via) projection, a dotted-ID fallback recursion,
-// hoisted per-level filter predicates, no depth cap and no path cycle guard —
-// and per-column members would triple its branch count (8 to 16 with wisps),
-// which is exactly what the predBundle comment above records as tripping the
-// dolt analyzer. Tracked separately in bd-tztam.
+// Split each edge into one lookup per typed target so Dolt can probe its
+// index. Later targets exclude all earlier ones to match DepTargetExpr even
+// for historical rows with multiple targets. Keep predicates in the named
+// CTEs above so all sixteen members can share them on mixed-tier walks.
 func buildDescendantsCTE(rootID string, walkWisps bool, issuePred, wispPred predBundle) (string, []any) {
 	var b strings.Builder
 	var args []any
@@ -147,76 +132,63 @@ func buildDescendantsCTE(rootID string, walkWisps bool, issuePred, wispPred pred
 	}
 	b.WriteString("descendants AS (\n")
 
-	fmt.Fprintf(&b, `    SELECT i.id, 'i' AS src, 'e' AS via
-    FROM issues i
-    JOIN dependencies d ON d.issue_id = i.id
-    WHERE d.type = 'parent-child'
-      AND COALESCE(d.depends_on_issue_id, d.depends_on_wisp_id, d.depends_on_external) = ?
-      %s`, issuePred.snippet)
-	args = append(args, rootID)
-
-	b.WriteString("\n    UNION ALL\n")
-	fmt.Fprintf(&b, `    SELECT i.id, 'i' AS src, 'd' AS via
-    FROM issues i
-    WHERE i.id LIKE CONCAT(?, '.%%')
-      AND i.id NOT IN (SELECT issue_id FROM dependencies WHERE type = 'parent-child')
-      %s`, issuePred.snippet)
-	args = append(args, rootID)
-
-	if walkWisps {
-		b.WriteString("\n    UNION ALL\n")
-		fmt.Fprintf(&b, `    SELECT w.id, 'w' AS src, 'e' AS via
-    FROM wisps w
-    JOIN wisp_dependencies wd ON wd.issue_id = w.id
-    WHERE wd.type = 'parent-child'
-      AND COALESCE(wd.depends_on_issue_id, wd.depends_on_wisp_id, wd.depends_on_external) = ?
-      %s`, wispPred.snippet)
-		args = append(args, rootID)
-
-		b.WriteString("\n    UNION ALL\n")
-		fmt.Fprintf(&b, `    SELECT w.id, 'w' AS src, 'd' AS via
-    FROM wisps w
-    WHERE w.id LIKE CONCAT(?, '.%%')
-      AND w.id NOT IN (SELECT issue_id FROM wisp_dependencies WHERE type = 'parent-child')
-      %s`, wispPred.snippet)
-		args = append(args, rootID)
+	// Edge members follow the typed-target lookup pattern from upstream #6130.
+	type tier struct {
+		table, deps, alias, depAlias, src string
+		pred                              predBundle
 	}
-
-	b.WriteString("\n    UNION ALL\n")
-
-	fmt.Fprintf(&b, `    SELECT i.id, 'i' AS src, 'e' AS via
-    FROM issues i
-    JOIN dependencies d ON d.issue_id = i.id
-    JOIN descendants p ON COALESCE(d.depends_on_issue_id, d.depends_on_wisp_id, d.depends_on_external) = p.id
-    WHERE d.type = 'parent-child'
-      %s`, issuePred.snippet)
-
-	b.WriteString("\n    UNION ALL\n")
-	fmt.Fprintf(&b, `    SELECT i.id, 'i' AS src, 'd' AS via
-    FROM issues i
-    JOIN descendants p ON i.id LIKE CONCAT(p.id, '.%%')
-    WHERE p.via = 'e'
-      AND i.id NOT IN (SELECT issue_id FROM dependencies WHERE type = 'parent-child')
-      %s`, issuePred.snippet)
-
+	tiers := []tier{{"issues", "dependencies", "i", "d", "i", issuePred}}
 	if walkWisps {
-		b.WriteString("\n    UNION ALL\n")
-		fmt.Fprintf(&b, `    SELECT w.id, 'w' AS src, 'e' AS via
-    FROM wisps w
-    JOIN wisp_dependencies wd ON wd.issue_id = w.id
-    JOIN descendants p ON COALESCE(wd.depends_on_issue_id, wd.depends_on_wisp_id, wd.depends_on_external) = p.id
-    WHERE wd.type = 'parent-child'
-      %s`, wispPred.snippet)
-
-		b.WriteString("\n    UNION ALL\n")
-		fmt.Fprintf(&b, `    SELECT w.id, 'w' AS src, 'd' AS via
-    FROM wisps w
-    JOIN descendants p ON w.id LIKE CONCAT(p.id, '.%%')
-    WHERE p.via = 'e'
-      AND w.id NOT IN (SELECT issue_id FROM wisp_dependencies WHERE type = 'parent-child')
-      %s`, wispPred.snippet)
+		tiers = append(tiers, tier{"wisps", "wisp_dependencies", "w", "wd", "w", wispPred})
 	}
-
+	first := true
+	member := func(q string) {
+		if !first {
+			b.WriteString("\n    UNION ALL\n")
+		}
+		first = false
+		b.WriteString(q)
+	}
+	for _, recursive := range []bool{false, true} {
+		for _, t := range tiers {
+			guard := ""
+			for _, col := range []string{"depends_on_issue_id", "depends_on_wisp_id", "depends_on_external"} {
+				if recursive {
+					member(fmt.Sprintf(`    SELECT /*+ JOIN_ORDER(p,%s,%s) LOOKUP_JOIN(p,%s) LOOKUP_JOIN(%s,%s) */ %s.id, '%s' AS src, 'e' AS via
+    FROM descendants p
+    JOIN %s %s ON %s.%s = p.id AND %s.type = 'parent-child'%s
+    JOIN %s %s ON %s.issue_id = %s.id
+    WHERE 1 = 1 %s`, t.depAlias, t.alias, t.depAlias, t.depAlias, t.alias,
+						t.alias, t.src, t.deps, t.depAlias, t.depAlias, col, t.depAlias, guard,
+						t.table, t.alias, t.depAlias, t.alias, t.pred.snippet))
+				} else {
+					member(fmt.Sprintf(`    SELECT %s.id, '%s' AS src, 'e' AS via
+    FROM %s %s
+    JOIN %s %s ON %s.issue_id = %s.id
+    WHERE %s.type = 'parent-child' AND %s.%s = ?%s %s`,
+						t.alias, t.src, t.table, t.alias, t.deps, t.depAlias, t.depAlias, t.alias,
+						t.depAlias, t.depAlias, col, guard, t.pred.snippet))
+					args = append(args, rootID)
+				}
+				guard += " AND " + t.depAlias + "." + col + " IS NULL"
+			}
+			if recursive {
+				member(fmt.Sprintf(`    SELECT %s.id, '%s' AS src, 'd' AS via
+    FROM %s %s
+    JOIN descendants p ON %s.id LIKE CONCAT(p.id, '.%%')
+    WHERE p.via = 'e'
+      AND %s.id NOT IN (SELECT issue_id FROM %s WHERE type = 'parent-child')
+      %s`, t.alias, t.src, t.table, t.alias, t.alias, t.alias, t.deps, t.pred.snippet))
+			} else {
+				member(fmt.Sprintf(`    SELECT %s.id, '%s' AS src, 'd' AS via
+    FROM %s %s
+    WHERE %s.id LIKE CONCAT(?, '.%%')
+      AND %s.id NOT IN (SELECT issue_id FROM %s WHERE type = 'parent-child')
+      %s`, t.alias, t.src, t.table, t.alias, t.alias, t.alias, t.deps, t.pred.snippet))
+				args = append(args, rootID)
+			}
+		}
+	}
 	b.WriteString("\n)\nSELECT id, src FROM descendants\n")
 	return b.String(), args
 }

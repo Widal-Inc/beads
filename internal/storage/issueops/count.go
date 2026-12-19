@@ -164,7 +164,7 @@ func countGroupForTablesInTx(ctx context.Context, tx DBTX, filter types.IssueFil
 
 // countTableInTx runs SELECT COUNT(*) FROM <table> WHERE <query+filter>.
 func countTableInTx(ctx context.Context, tx DBTX, query string, filter types.IssueFilter, tables FilterTables) (int, error) {
-	clauses, args, err := BuildIssueFilterClauses(query, filter, tables)
+	clauses, args, err := BuildIssueFilterClausesInTx(tx, query, filter, tables)
 	if err != nil {
 		return 0, err
 	}
@@ -184,7 +184,7 @@ func countTableInTx(ctx context.Context, tx DBTX, query string, filter types.Iss
 // countByColumnInTx runs SELECT <col>, COUNT(*) GROUP BY <col> against a table.
 // Returns raw column values as keys (callers normalize for display).
 func countByColumnInTx(ctx context.Context, tx DBTX, filter types.IssueFilter, col string, tables FilterTables) (map[string]int, error) {
-	clauses, args, err := BuildIssueFilterClauses("", filter, tables)
+	clauses, args, err := BuildIssueFilterClausesInTx(tx, "", filter, tables)
 	if err != nil {
 		return nil, err
 	}
@@ -217,7 +217,7 @@ func countByColumnInTx(ctx context.Context, tx DBTX, filter types.IssueFilter, c
 // Dolt's joinIter panic (join_iters.go:192). Issues with no labels are counted
 // under "(no labels)".
 func countByLabelInTx(ctx context.Context, tx DBTX, filter types.IssueFilter, tables FilterTables) (map[string]int, error) {
-	clauses, args, err := BuildIssueFilterClauses("", filter, tables)
+	clauses, args, err := BuildIssueFilterClausesInTx(tx, "", filter, tables)
 	if err != nil {
 		return nil, err
 	}

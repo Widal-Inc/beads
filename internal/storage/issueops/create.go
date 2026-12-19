@@ -1329,7 +1329,11 @@ func PersistDependenciesWithOptionsResult(ctx context.Context, tx DBTX, issues [
 				return result, fmt.Errorf("invalid dependency %s -> %s: %w", dep.IssueID, dep.DependsOnID, err)
 			}
 
-			createdAt := dep.CreatedAt
+			// The driver binds a time.Time as its wall clock in the value's own
+			// zone, with no offset. A JSONL import carries the source's offset
+			// (a +01:00 stamp), so bind the UTC instant: otherwise the stored
+			// created_at keeps the local hour and reads back an offset later.
+			createdAt := dep.CreatedAt.UTC()
 			if createdAt.IsZero() {
 				createdAt = time.Now().UTC()
 			}

@@ -30,6 +30,19 @@ const (
 	ConflictStrategyTheirs = "theirs"
 )
 
+// rootMetadataGeneratedColumn is derived from metadata by the root index extension.
+// Dolt exposes it on every side of a conflict, but rejects explicit writes to
+// it. Present and merge metadata itself; keep this storage detail out of the
+// conflict API and let Dolt recompute the column and its index.
+const rootMetadataGeneratedColumn = "metadata_root_bead_id"
+
+// Dolt retains the declared case in conflict columns, even though SQL
+// resolves the generated column case-insensitively.
+func isRootMetadataField(table, field string) bool {
+	return strings.EqualFold(field, rootMetadataGeneratedColumn) &&
+		(strings.EqualFold(table, "issues") || strings.EqualFold(table, "wisps"))
+}
+
 // conflictSides are dolt's conflict-column prefixes. No prefix is a prefix of
 // another, so a column is split by at most one of them and a field named e.g.
 // "their_thing" survives as our_their_thing -> (our, their_thing).
@@ -154,6 +167,12 @@ func buildConflictRow(table string, cols []string, vals []any) storage.ConflictR
 	for i, col := range cols {
 		side, field, ok := splitConflictColumn(col)
 		if !ok {
+			continue
+		}
+		// The root index adds no editable issue field. Hide its derived
+		// column before constructing the shared API/CLI presentation, even
+		// when callers ask for all fields. Other tables remain generic.
+		if isRootMetadataField(table, field) {
 			continue
 		}
 		v := formatConflictValue(vals[i])
@@ -285,12 +304,12 @@ func (r rawConflictRow) value(side, field string) (any, bool) {
 	return nil, false
 }
 
-// theirFields returns their_* data columns (metadata and the key column
-// excluded) in conflict-table order.
-func (r rawConflictRow) theirFields(keyCol string) (names []string, vals []any) {
+// theirFields returns writable their_* data columns (conflict metadata, the
+// key, and the generated root-metadata column excluded) in conflict-table order.
+func (r rawConflictRow) theirFields(table, keyCol string) (names []string, vals []any) {
 	for i, c := range r.cols {
 		side, field, ok := splitConflictColumn(c)
-		if !ok || side != "their" || conflictMetaSuffixes[field] || field == keyCol {
+		if !ok || side != "their" || conflictMetaSuffixes[field] || field == keyCol || isRootMetadataField(table, field) {
 			continue
 		}
 		names = append(names, field)
@@ -385,7 +404,7 @@ func resolveOneConflictRow(ctx context.Context, db DBConn, table, keyCol, key, s
 	}
 
 	if strategy == ConflictStrategyTheirs {
-		names, vals := row.theirFields(keyCol)
+		names, vals := row.theirFields(table, keyCol)
 		if len(names) == 0 {
 			return fmt.Errorf("conflict for %s %s carries no their_* data columns", table, key)
 		}

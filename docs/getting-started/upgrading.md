@@ -937,6 +937,15 @@ Dolt and ambiguous layouts, retains a sealed source copy, and compares the
 candidate export with the canonical historical export. Activate the cutover
 manually only after reviewing those retained artifacts.
 
+The comparison reads each timestamp as the instant it names, so a historical
+export written with a local offset (for example `+01:00`) matches the same
+instant stored as UTC. The current schema stores timestamps at whole-second
+resolution, so fractional seconds are rounded to the nearest second (a half
+second rounds up) before the two sides are compared. A timestamp that differs
+by more than that rounding, such as an instant moved by the source's offset,
+stops the bridge with `candidate data does not semantically match the canonical
+historical export`.
+
 ## Troubleshooting Upgrades
 
 ### Hooks out of date

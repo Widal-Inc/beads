@@ -150,7 +150,7 @@ func TestMigrationBodyPlanDriftFailsBeforeStepMutation(t *testing.T) {
 
 // TestMigrationBodyPlanUnregisteredIsByteIdentical is #6520 AC-4's other half:
 // every migration file without a registered plan executes as its embedded
-// bytes, and the two registered plans resolve against the shipped files.
+// bytes, and all registered plans resolve against the shipped files.
 func TestMigrationBodyPlanUnregisteredIsByteIdentical(t *testing.T) {
 	planned := 0
 	for _, src := range []migrationSource{mainSource, ignoredSource} {
@@ -176,8 +176,8 @@ func TestMigrationBodyPlanUnregisteredIsByteIdentical(t *testing.T) {
 			}
 		}
 	}
-	if planned != len(migrationBodyPlans) || planned != 2 {
-		t.Errorf("resolved %d planned files for %d registered plans; want main 59 and ignored 15", planned, len(migrationBodyPlans))
+	if planned != len(migrationBodyPlans) || planned != 4 {
+		t.Errorf("resolved %d planned files for %d registered plans; want main 59 and ignored 3, 11 and 15", planned, len(migrationBodyPlans))
 	}
 }
 
@@ -217,6 +217,18 @@ func TestMigrationBodyPlansPreserveFrozenContract(t *testing.T) {
 			body, err := src.plannedMigrationBody(key.version, plan.name, data)
 			if err != nil {
 				t.Fatal(err)
+			}
+
+			if len(plan.joins) > 0 {
+				// Only the UPDATE join qualifications may change. In particular
+				// 0011 also uses the alias in its INSERT and DELETE.
+				want := strings.Replace(frozen, "JOIN wisps w ON w.id = cc.parent_id SET", "JOIN wisps ON wisps.id = cc.parent_id SET", 1)
+				want = strings.Replace(want, "JOIN wisps w ON w.id = wd.", "JOIN wisps ON wisps.id = wd.", 1)
+				want = strings.Replace(want, "JOIN issues i ON i.id = wd.", "JOIN issues ON issues.id = wd.", 1)
+				if body != want {
+					t.Fatal("planned UPDATE differs beyond its joined inputs")
+				}
+				return
 			}
 
 			// Prefix through WITH RECURSIVE's preceding newline and suffix
@@ -318,4 +330,33 @@ func TestMigrationBodyPlansPreserveFrozenContract(t *testing.T) {
 			t.Error(p)
 		}
 	})
+}
+
+func TestIgnoredJoinPlanDriftBeforeMutation(t *testing.T) {
+	for _, version := range []int{3, 11} {
+		key := repairKey{"ignored_schema_migrations", version}
+		plan := migrationBodyPlans[key]
+		for _, drift := range []string{"dir", "name", "hash", "anchor"} {
+			t.Run(plan.name+"/"+drift, func(t *testing.T) {
+				bad := plan
+				switch drift {
+				case "dir":
+					bad.dir = "migrations"
+				case "name":
+					bad.name += ".other"
+				case "hash":
+					bad.sha256 = "invalid"
+				case "anchor":
+					bad.joins = slices.Clone(plan.joins)
+					bad.joins[len(bad.joins)-1].original = "missing"
+				}
+				withMigrationBodyPlans(t, map[repairKey]migrationBodyPlan{key: bad})
+				db := &stepRecordingDB{t: t}
+				n, err := runMigrations(t.Context(), db, ignoredSource, version-1, version, false)
+				if n != 0 || err == nil || !strings.Contains(err.Error(), "planning migration") || len(db.calls) != 0 {
+					t.Fatalf("expected refusal before SQL, got %d steps, %v", n, err)
+				}
+			})
+		}
+	}
 }

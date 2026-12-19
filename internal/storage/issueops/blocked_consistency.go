@@ -318,14 +318,14 @@ func recomputeIsBlockedCounting(ctx context.Context, tx DBTX, issueIDs, wispIDs 
 		issueLeft := explained.undecidedRowsFor(holders.issues)
 		wispLeft := explained.undecidedRowsFor(holders.wisps)
 		if len(issueIDs) > 0 {
-			n, err := recomputeAllIsBlockedPassInTx(ctx, tx, "issues", "i", "dependencies", explained, issueLeft)
+			n, err := recomputeAllIsBlockedPassInTx(ctx, tx, "issues", "dependencies", explained, issueLeft)
 			if err != nil {
 				return total, err
 			}
 			changed += n
 		}
 		if len(wispIDs) > 0 {
-			n, err := recomputeAllIsBlockedPassInTx(ctx, tx, "wisps", "w", "wisp_dependencies", explained, wispLeft)
+			n, err := recomputeAllIsBlockedPassInTx(ctx, tx, "wisps", "wisp_dependencies", explained, wispLeft)
 			if err != nil {
 				return total, err
 			}
@@ -337,18 +337,18 @@ func recomputeIsBlockedCounting(ctx context.Context, tx DBTX, issueIDs, wispIDs 
 			// mark there is a change the next pass must see, so it ends this
 			// pass before the other table is settled on a stale read.
 			for _, t := range []struct {
-				table, alias, depTable string
-				ids                    []string
-				left                   undecidedRows
+				table, depTable string
+				ids             []string
+				left            undecidedRows
 			}{
-				{"issues", "i", "dependencies", issueIDs, issueLeft},
-				{"wisps", "w", "wisp_dependencies", wispIDs, wispLeft},
+				{"issues", "dependencies", issueIDs, issueLeft},
+				{"wisps", "wisp_dependencies", wispIDs, wispLeft},
 			} {
 				if len(t.ids) == 0 || t.left.empty() {
 					continue
 				}
 				n, err := execRowsAffected(ctx, tx, "mark undecided",
-					markUndecidedAllBlockedSQL(t.table, t.alias, t.depTable, explained, t.left),
+					markUndecidedAllBlockedSQL(t.table, t.depTable, explained, t.left),
 					append(explained.args(), t.left.args()...)...)
 				if err != nil {
 					return total, err
@@ -377,16 +377,16 @@ func recomputeIsBlockedCounting(ctx context.Context, tx DBTX, issueIDs, wispIDs 
 // consumers (wh-bridge-sync among them) match on these strings. Neither
 // statement touches a row in left except to clear a closed or pinned one.
 func recomputeAllIsBlockedPassInTx(
-	ctx context.Context, tx DBTX, table, alias, depTable string, explained subtreeExplainedParents, left undecidedRows,
+	ctx context.Context, tx DBTX, table, depTable string, explained subtreeExplainedParents, left undecidedRows,
 ) (int64, error) {
 	args := append(explained.args(), left.args()...)
 	changed, err := execRowsAffected(ctx, tx, "mark",
-		markAllBlockedSQL(table, alias, depTable, explained, left), args...)
+		markAllBlockedSQL(table, depTable, explained, left), args...)
 	if err != nil {
 		return changed, err
 	}
 	n, err := execRowsAffected(ctx, tx, "unmark",
-		unmarkAllBlockedSQL(table, alias, depTable, explained, left), args...)
+		unmarkAllBlockedSQL(table, depTable, explained, left), args...)
 	return changed + n, err
 }
 
@@ -412,15 +412,15 @@ func execRowsAffected(ctx context.Context, tx DBTX, step, query string, args ...
 // It marks no row in left (left.notInSQL): those are settled after the
 // fixpoint, by markUndecidedAllBlockedSQL.
 //
-//nolint:gosec // G201: table, alias, and depTable are constants from the only two callers.
-func markAllBlockedSQL(table, alias, depTable string, explained subtreeExplainedParents, left undecidedRows) string {
+//nolint:gosec // G201: table and depTable are constants from the only two callers.
+func markAllBlockedSQL(table, depTable string, explained subtreeExplainedParents, left undecidedRows) string {
 	return fmt.Sprintf(`
-		UPDATE %[1]s %[2]s SET %[2]s.is_blocked = 1, %[2]s.updated_at = %[2]s.updated_at
-		WHERE %[2]s.is_blocked = 0
-		  AND %[2]s.status <> 'closed' AND %[2]s.status <> 'pinned'
-		  AND %[2]s.id IN (%[3]s)%[4]s
-	`, table, alias, shouldBeBlockedIDsUnionPrecomputedSQL(depTable, explained),
-		left.notInSQL(alias, depTable, ""))
+		UPDATE %[1]s SET is_blocked = 1, updated_at = updated_at
+		WHERE %[1]s.is_blocked = 0
+		  AND %[1]s.status <> 'closed' AND %[1]s.status <> 'pinned'
+		  AND %[1]s.id IN (%[2]s)%[3]s
+	`, table, shouldBeBlockedIDsUnionPrecomputedSQL(depTable, explained),
+		left.notInSQL(table, depTable, ""))
 }
 
 // unmarkAllBlockedSQL is the full-table analog of the batched unmark
@@ -431,30 +431,30 @@ func markAllBlockedSQL(table, alias, depTable string, explained subtreeExplained
 //
 // A row in left keeps its flag unless it is closed or pinned (undecidedRows).
 //
-//nolint:gosec // G201: table, alias, and depTable are constants from the only two callers.
-func unmarkAllBlockedSQL(table, alias, depTable string, explained subtreeExplainedParents, left undecidedRows) string {
+//nolint:gosec // G201: table and depTable are constants from the only two callers.
+func unmarkAllBlockedSQL(table, depTable string, explained subtreeExplainedParents, left undecidedRows) string {
 	return fmt.Sprintf(`
-		UPDATE %[1]s %[2]s SET %[2]s.is_blocked = 0, %[2]s.updated_at = %[2]s.updated_at
-		WHERE %[2]s.is_blocked = 1
-		  AND ( %[2]s.status = 'closed' OR %[2]s.status = 'pinned'
-		        OR ( %[2]s.id NOT IN (%[3]s)%[4]s ) )
-	`, table, alias, shouldBeBlockedIDsUnionPrecomputedSQL(depTable, explained),
-		left.notInSQL(alias, depTable, ""))
+		UPDATE %[1]s SET is_blocked = 0, updated_at = updated_at
+		WHERE %[1]s.is_blocked = 1
+		  AND ( %[1]s.status = 'closed' OR %[1]s.status = 'pinned'
+		        OR ( %[1]s.id NOT IN (%[2]s)%[3]s ) )
+	`, table, shouldBeBlockedIDsUnionPrecomputedSQL(depTable, explained),
+		left.notInSQL(table, depTable, ""))
 }
 
 // markUndecidedAllBlockedSQL is the full repair's closing mark: every open row
 // in left (which must not be empty) that the converged graph gives a blocker it
 // can see. It is markAllBlockedSQL with left's exclusion turned around.
 //
-//nolint:gosec // G201: table, alias, and depTable are constants from the only caller.
-func markUndecidedAllBlockedSQL(table, alias, depTable string, explained subtreeExplainedParents, left undecidedRows) string {
+//nolint:gosec // G201: table and depTable are constants from the only caller.
+func markUndecidedAllBlockedSQL(table, depTable string, explained subtreeExplainedParents, left undecidedRows) string {
 	return fmt.Sprintf(`
-		UPDATE %[1]s %[2]s SET %[2]s.is_blocked = 1, %[2]s.updated_at = %[2]s.updated_at
-		WHERE %[2]s.is_blocked = 0
-		  AND %[2]s.status <> 'closed' AND %[2]s.status <> 'pinned'
-		  AND %[2]s.id IN (%[3]s)
-		  AND %[2]s.id IN (%[4]s)
-	`, table, alias, shouldBeBlockedIDsUnionPrecomputedSQL(depTable, explained),
+		UPDATE %[1]s SET is_blocked = 1, updated_at = updated_at
+		WHERE %[1]s.is_blocked = 0
+		  AND %[1]s.status <> 'closed' AND %[1]s.status <> 'pinned'
+		  AND %[1]s.id IN (%[2]s)
+		  AND %[1]s.id IN (%[3]s)
+	`, table, shouldBeBlockedIDsUnionPrecomputedSQL(depTable, explained),
 		left.selectSQL(depTable, ""))
 }
 

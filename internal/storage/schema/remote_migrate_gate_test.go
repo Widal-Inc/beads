@@ -114,6 +114,7 @@ func TestCheckRemoteMigrateGate(t *testing.T) {
 		defer db.Close()
 		expectGateCurrentVersion(mock, latest) // CurrentVersion
 		expectGateCurrentVersion(mock, latest) // PendingVersions -> no pending
+		expectRootMarker(mock, "issues")
 		if err := CheckRemoteMigrateGate(context.Background(), db); err != nil {
 			t.Fatalf("at-latest DB should be allowed, got %v", err)
 		}
@@ -258,6 +259,7 @@ func TestCheckRemoteMigrateGateWithRemoteCheck(t *testing.T) {
 		defer db.Close()
 		expectGateCurrentVersion(mock, latest) // CurrentVersion
 		expectGateCurrentVersion(mock, latest) // PendingVersions -> none
+		expectRootMarker(mock, "issues")
 
 		called := false
 		err := checkRemoteMigrateGate(context.Background(), db, "", func() bool {
