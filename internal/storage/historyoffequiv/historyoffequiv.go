@@ -128,6 +128,12 @@ type schemaAddition struct {
 	// Migrations are the migration runner's bookkeeping rows for its own
 	// migrations, by bookkeeping table (each keyed by its version column).
 	Migrations map[string][]string
+	// Markers are bookkeeping rows of a key/value table that record a
+	// change by content (not a numbered migration), by table: each entry is
+	// the prefix of the row's key. Where a table has a row whose key starts
+	// with it, the row is set aside; a table holds at most one row per
+	// prefix.
+	Markers map[string][]string
 }
 
 // schemaAdditions is THE ONLY DIFFERENCE from the goldens this test
@@ -218,6 +224,24 @@ var schemaAdditions = []schemaAddition{{
 		"schema_migrations":         {"75"},
 		"ignored_schema_migrations": {"32"},
 	},
+}, {
+	By: "the root metadata indexes (HER-710)",
+	// The extension adds a generated, indexed copy of the release-line root
+	// bead id (metadata.gc.root_bead_id) to both tiers. The scenario's
+	// metadata never carries that key, so the column stays NULL; the index
+	// is not a column and is not dumped.
+	Columns: map[string][]string{
+		"issues": {"metadata_root_bead_id"},
+		"wisps":  {"metadata_root_bead_id"},
+	},
+	// Neither tier takes a migration ordinal: each records completion by
+	// content hash, the issues tier in the durable metadata table and the
+	// wisps tier in the clone-local one. The marker's key carries the hash of
+	// the extension's SQL, so it is matched by its prefix.
+	Markers: map[string][]string{
+		"metadata":       {"schema.root_metadata.issues."},
+		"local_metadata": {"schema.root_metadata.wisps."},
+	},
 }}
 
 // runWindow widens the span of the run on each side to bound the wall-clock
@@ -295,7 +319,16 @@ func setAsideAdditions(t *testing.T, d dump) dump {
 	columns := map[string]map[string]string{} // table -> column -> By
 	tables := map[string]string{}
 	migrations := map[string]map[string]string{} // table -> version -> By
+	markers := map[string]map[string]string{}    // table -> key prefix -> By
 	for _, a := range schemaAdditions {
+		for table, prefixes := range a.Markers {
+			for _, prefix := range prefixes {
+				if markers[table] == nil {
+					markers[table] = map[string]string{}
+				}
+				markers[table][prefix] = a.By
+			}
+		}
 		for table, cols := range a.Columns {
 			for _, c := range cols {
 				if columns[table] == nil {
@@ -350,10 +383,21 @@ func setAsideAdditions(t *testing.T, d dump) dump {
 			t.Errorf("bookkeeping table %s has no version column: %v", table, td.Columns)
 		}
 		seen := map[string]int{}
+		keyCol := slices.Index(kept.Columns, "key")
+		if markers[table] != nil && keyCol < 0 {
+			t.Errorf("marker table %s has no key column: %v", table, td.Columns)
+		}
+		seenMarkers := map[string]int{}
 		for _, row := range td.Rows {
 			projected := make([]*string, len(keep))
 			for j, i := range keep {
 				projected[j] = row[i]
+			}
+			if keyCol >= 0 && projected[keyCol] != nil {
+				if prefix, listed := markerPrefix(markers[table], *projected[keyCol]); listed {
+					seenMarkers[prefix]++
+					continue
+				}
 			}
 			if version >= 0 && projected[version] != nil {
 				if _, listed := migrations[table][*projected[version]]; listed {
@@ -362,6 +406,11 @@ func setAsideAdditions(t *testing.T, d dump) dump {
 				}
 			}
 			kept.Rows = append(kept.Rows, projected)
+		}
+		for _, prefix := range sortedKeys(seenMarkers) {
+			if seenMarkers[prefix] != 1 {
+				t.Errorf("%s has %d rows keyed %q..., added by %s, want at most 1", table, seenMarkers[prefix], prefix, markers[table][prefix])
+			}
 		}
 		for _, v := range sortedKeys(seen) {
 			if seen[v] != 1 {
@@ -372,6 +421,16 @@ func setAsideAdditions(t *testing.T, d dump) dump {
 		out.Tables[table] = kept
 	}
 	return out
+}
+
+// markerPrefix returns the listed prefix key starts with, if any.
+func markerPrefix(prefixes map[string]string, key string) (string, bool) {
+	for prefix := range prefixes {
+		if strings.HasPrefix(key, prefix) {
+			return prefix, true
+		}
+	}
+	return "", false
 }
 
 // checkGolden compares a set-aside dump with golden/<leg>.json.
