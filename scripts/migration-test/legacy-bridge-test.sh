@@ -381,4 +381,75 @@ test -e "$candidate_export_marker" || {
   exit 1
 }
 
+# The comparison reads timestamps as instants, whatever offset the historical
+# exporter wrote them with, and refuses a shifted instant. A source written
+# under a non-UTC zone carries "+01:00" stamps with nanoseconds; the candidate
+# stores UTC at whole seconds. These stubs use fixed strings, so the lane does
+# not depend on the zone the host runs in.
+offset_source_issue='{"id":"historical-1","title":"Historical issue","created_at":"2020-01-01T01:00:00.600000000+01:00","updated_at":"2020-01-01T01:00:00.400000000+01:00","dependencies":[{"issue_id":"historical-1","depends_on_id":"historical-2","type":"blocks","created_at":"2020-01-01T01:00:02.100000000+01:00","created_by":"unknown","metadata":"{}"}]}'
+offset_candidate_ok='{"_type":"issue","id":"historical-1","title":"Historical issue","created_at":"2020-01-01T00:00:01Z","updated_at":"2020-01-01T00:00:00Z","dependencies":[{"issue_id":"historical-1","depends_on_id":"historical-2","type":"blocks","created_at":"2020-01-01T00:00:02Z","created_by":"unknown","metadata":"{}"}]}'
+# The shift a dependency suffered when the local hour was kept and the suffix
+# was changed to Z: the instant moves by the zone offset.
+offset_candidate_shifted='{"_type":"issue","id":"historical-1","title":"Historical issue","created_at":"2020-01-01T00:00:01Z","updated_at":"2020-01-01T00:00:00Z","dependencies":[{"issue_id":"historical-1","depends_on_id":"historical-2","type":"blocks","created_at":"2020-01-01T01:00:02Z","created_by":"unknown","metadata":"{}"}]}'
+
+make_offset_candidate() {
+  local stub=$1 candidate_line=$2
+  printf '%s\n' \
+    '#!/usr/bin/env bash' \
+    'set -euo pipefail' \
+    'case "$1" in' \
+    '  migrate)' \
+    '    output=""' \
+    '    shift 2' \
+    '    while (($#)); do' \
+    '      case "$1" in' \
+    '        --source-db) shift 2 ;;' \
+    '        --output) output="$2"; shift 2 ;;' \
+    '        *) exit 2 ;;' \
+    '      esac' \
+    '    done' \
+    "    printf '%s\\n' '$offset_source_issue' > \"\$output\"" \
+    '    ;;' \
+    '  init)' \
+    '    test -s .beads/issues.jsonl' \
+    '    mkdir -p .beads/embeddeddolt/hist' \
+    '    : > .beads/embeddeddolt/hist/storage' \
+    '    printf "%s\\n" "{\"backend\":\"dolt\",\"dolt_mode\":\"embedded\"}" > .beads/metadata.json' \
+    '    ;;' \
+    '  export)' \
+    '    [ "$2" = --all ] && [ "$3" = -o ] && [ -n "${4:-}" ] || exit 2' \
+    "    printf '%s\\n' '$candidate_line' > \"\$4\"" \
+    '    ;;' \
+    '  *) exit 2 ;;' \
+    'esac' >"$stub"
+  chmod +x "$stub"
+}
+
+offset_ok_new="$tmp/offset-ok-new-bd"
+offset_shifted_new="$tmp/offset-shifted-new-bd"
+make_offset_candidate "$offset_ok_new" "$offset_candidate_ok"
+make_offset_candidate "$offset_shifted_new" "$offset_candidate_shifted"
+
+source="$tmp/offset-ok-source"
+mkdir -p "$source/.beads"
+printf 'SQLite format 3\000' >"$source/.beads/beads.db"
+"$BRIDGE" --source "$source" --destination "$tmp/offset-ok-destination" --source-version v0.49.6 \
+  --old-bd "$old" --new-bd "$offset_ok_new" --prefix hist >/dev/null || {
+  printf 'bridge refused a candidate whose timestamps are the same instants as the offset-bearing source\n' >&2
+  exit 1
+}
+
+source="$tmp/offset-shifted-source"
+mkdir -p "$source/.beads"
+printf 'SQLite format 3\000' >"$source/.beads/beads.db"
+if output=$("$BRIDGE" --source "$source" --destination "$tmp/offset-shifted-destination" --source-version v0.49.6 \
+    --old-bd "$old" --new-bd "$offset_shifted_new" --prefix hist 2>&1); then
+  printf 'bridge accepted a candidate whose dependency instant moved by the source offset\n' >&2
+  exit 1
+fi
+grep -Fq 'candidate data does not semantically match' <<<"$output" || {
+  printf 'bridge did not reject the shifted dependency instant:\n%s\n' "$output" >&2
+  exit 1
+}
+
 printf 'sealed-copy bridge smoke: PASS\n'
