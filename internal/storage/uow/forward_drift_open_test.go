@@ -63,7 +63,9 @@ func expectAheadDatabaseThroughDriftCheck(mock sqlmock.Sqlmock, database string,
 	mock.ExpectExec(regexp.QuoteMeta("USE `" + database + "`")).
 		WillReturnResult(sqlmock.NewResult(0, 0))
 	expectVersionQuery(mock, ahead)
-	expectCursorProbe(mock, "ignored_schema_migrations", false)
+	// The convergence probe reads the table names once (the version query's
+	// SHOW TABLES) and answers the ignored cursor's sentinel from that same
+	// listing: no second probe is issued before the lock.
 
 	lockName := schema.MigrationLockName(database)
 	mock.ExpectQuery(regexp.QuoteMeta("SELECT GET_LOCK(?, ?)")).
