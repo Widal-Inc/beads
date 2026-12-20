@@ -674,7 +674,7 @@ func TestLegacyGuardRefusesUnownedCurrentEraDoltRoot(t *testing.T) {
 	port := strconv.Itoa(closedLoopbackPort(t))
 	run := func(t *testing.T, repoDir string, extraEnv []string, args ...string) (string, string, error) {
 		t.Helper()
-		commandCtx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+		commandCtx, cancel := context.WithTimeout(context.Background(), bdSubprocessBudget)
 		defer cancel()
 		cmd := exec.CommandContext(commandCtx, bd, args...)
 		cmd.Dir = repoDir
