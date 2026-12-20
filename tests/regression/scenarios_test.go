@@ -10,6 +10,7 @@ import (
 	"sort"
 	"strings"
 	"testing"
+	"time"
 )
 
 // ---------------------------------------------------------------------------
@@ -360,6 +361,98 @@ func TestDueAndDeferRoundTrip(t *testing.T) {
 		w.run("update", id, "--defer", "2099-06-15")
 		w.run("update", id, "--title", "Scheduled task (updated)")
 	})
+}
+
+// scheduleZones are the time zones the due/defer date round trip runs in: east
+// of UTC (Europe/Berlin, whose local midnight is the previous day in UTC, and
+// Asia/Kolkata, a half-hour offset), UTC itself and west of UTC
+// (America/Los_Angeles).
+var scheduleZones = []string{"Europe/Berlin", "UTC", "America/Los_Angeles", "Asia/Kolkata"}
+
+// TestDueAndDeferRoundTripAcrossZones runs the date-only due/defer scenario with
+// bd in each of scheduleZones. A date the user gives is local midnight there:
+// the candidate stores that instant, bd show prints the date the user gave, and
+// the exported instant, read in the user's zone, is that date at 00:00, so the
+// same instant v0.49.6 wrote with the zone's offset. The exports are compared
+// as the date a user in that zone reads (normalizeIssue), because the
+// candidate writes the instant in UTC: "2099-01-14T23:00:00Z" is 15 January in
+// Berlin.
+func TestDueAndDeferRoundTripAcrossZones(t *testing.T) {
+	for _, zone := range scheduleZones {
+		t.Run(zone, func(t *testing.T) {
+			var candidate *workspace
+			var scheduledID string
+			compareExportsInZone(t, zone, func(w *workspace) {
+				id := w.create("--title", "Scheduled task", "--type", "task", "--priority", "2",
+					"--due", "2099-01-15")
+				w.run("update", id, "--defer", "2099-06-15")
+				w.create("--title", "Ready task", "--type", "task", "--priority", "2")
+				if w.isCandidate() {
+					candidate, scheduledID = w, id
+				}
+			})
+			if candidate == nil {
+				t.Fatal("the scenario never ran on the candidate")
+			}
+			loc := candidate.location()
+
+			text := candidate.run("show", scheduledID)
+			for _, want := range []string{"Due: 2099-01-15", "Deferred: 2099-06-15"} {
+				if !strings.Contains(text, want) {
+					t.Errorf("bd show in %s is missing %q:\n%s", zone, want, text)
+				}
+			}
+
+			var shown []map[string]any
+			if err := json.Unmarshal([]byte(candidate.showJSONForSnapshot(scheduledID)), &shown); err != nil || len(shown) == 0 {
+				t.Fatalf("bd show --json in %s: %v", zone, err)
+			}
+			for field, want := range map[string]string{"due_at": "2099-01-15", "defer_until": "2099-06-15"} {
+				raw, _ := shown[0][field].(string)
+				instant, err := time.Parse(time.RFC3339, raw)
+				if err != nil {
+					t.Fatalf("%s in %s = %q: %v", field, zone, raw, err)
+				}
+				if got := instant.In(loc).Format("2006-01-02T15:04:05"); got != want+"T00:00:00" {
+					t.Errorf("%s in %s = %s, read in the user's zone %s; want local midnight %s", field, zone, raw, got, want)
+				}
+			}
+
+			ready := extractTitleOrder(t, candidate.run("ready", "--json"))
+			if strings.Join(ready, "|") != "Ready task" {
+				t.Errorf("bd ready in %s = %v, want only the task that is not deferred", zone, ready)
+			}
+		})
+	}
+}
+
+// TestNormalizeIssueReadsDatesInTheZone pins the normalizer the due/defer
+// comparisons rely on: the instant of a date-only value, written with the
+// zone's offset (v0.49.6) or in UTC (the candidate), normalizes to the same
+// date for a user in that zone. Reading the date off the text of the string
+// instead gave the previous day for the UTC form east of UTC.
+func TestNormalizeIssueReadsDatesInTheZone(t *testing.T) {
+	for _, tc := range []struct {
+		zone, written, want string
+	}{
+		{"Europe/Berlin", "2099-01-15T00:00:00+01:00", "2099-01-15"},
+		{"Europe/Berlin", "2099-01-14T23:00:00Z", "2099-01-15"},
+		{"Asia/Kolkata", "2099-01-15T00:00:00+05:30", "2099-01-15"},
+		{"Asia/Kolkata", "2099-01-14T18:30:00Z", "2099-01-15"},
+		{"UTC", "2099-01-15T00:00:00Z", "2099-01-15"},
+		{"America/Los_Angeles", "2099-01-15T00:00:00-08:00", "2099-01-15"},
+		{"America/Los_Angeles", "2099-01-15T08:00:00Z", "2099-01-15"},
+	} {
+		loc, err := time.LoadLocation(tc.zone)
+		if err != nil {
+			t.Fatal(err)
+		}
+		m := map[string]any{"due_at": tc.written, "defer_until": tc.written}
+		normalizeIssue(m, loc)
+		if m["due_at"] != tc.want || m["defer_until"] != tc.want {
+			t.Errorf("in %s %s normalizes to due %v / defer %v, want %s", tc.zone, tc.written, m["due_at"], m["defer_until"], tc.want)
+		}
+	}
 }
 
 // TestMetadataRoundTrip verifies that JSON metadata survives update and export.

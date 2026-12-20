@@ -323,9 +323,21 @@ type workspace struct {
 	bdPath     string
 	t          *testing.T
 	createdIDs []string // issue IDs in creation order
+	// zone is the IANA time zone name bd runs in (its TZ), or "" for the
+	// zone the test process itself runs in: a TZ in the process environment
+	// (bazel's --test_env=TZ=...) is forwarded, and without one bd uses the
+	// host's zone like the test binary does.
+	zone string
 }
 
 func newWorkspace(t *testing.T, bdPath string) *workspace {
+	t.Helper()
+	return newWorkspaceInZone(t, bdPath, "")
+}
+
+// newWorkspaceInZone is newWorkspace with bd running in the named IANA time
+// zone ("" is the test process's own zone, see workspace.zone).
+func newWorkspaceInZone(t *testing.T, bdPath, zone string) *workspace {
 	t.Helper()
 	dir, err := os.MkdirTemp("", "bd-regression-workspace-*")
 	if err != nil {
@@ -334,7 +346,7 @@ func newWorkspace(t *testing.T, bdPath string) *workspace {
 	t.Cleanup(func() {
 		removeWorkspaceDir(t, dir)
 	})
-	w := &workspace{dir: dir, bdPath: bdPath, t: t}
+	w := &workspace{dir: dir, bdPath: bdPath, t: t, zone: zone}
 	w.cleanupBaselineDaemon()
 
 	w.git("init")
@@ -422,7 +434,28 @@ func (w *workspace) runEnv() []string {
 	if v := os.Getenv("TMPDIR"); v != "" {
 		env = append(env, "TMPDIR="+v)
 	}
+	// bd's time zone is part of its input: date-only --due/--defer values mean
+	// local midnight. The fixed list above used to drop TZ, so a zone set on
+	// the test process (bazel --test_env=TZ=...) never reached bd.
+	if w.zone != "" {
+		env = append(env, "TZ="+w.zone)
+	} else if v := os.Getenv("TZ"); v != "" {
+		env = append(env, "TZ="+v)
+	}
 	return env
+}
+
+// location is the zone bd runs in for this workspace.
+func (w *workspace) location() *time.Location {
+	w.t.Helper()
+	if w.zone == "" {
+		return time.Local
+	}
+	loc, err := time.LoadLocation(w.zone)
+	if err != nil {
+		w.t.Fatalf("load time zone %q: %v", w.zone, err)
+	}
+	return loc
 }
 
 func (w *workspace) git(args ...string) string {
@@ -626,6 +659,12 @@ var versionSpecificFields = []string{
 // normalizeJSONL parses JSONL, normalizes each issue, applies ID canonicalization,
 // sorts by canonical ID, and returns deterministic JSONL for comparison.
 func normalizeJSONL(data string, idMap map[string]string) (string, error) {
+	return normalizeJSONLIn(data, idMap, time.Local)
+}
+
+// normalizeJSONLIn is normalizeJSONL reading each date-only field as a user in
+// loc reads it (see normalizeIssue).
+func normalizeJSONLIn(data string, idMap map[string]string, loc *time.Location) (string, error) {
 	lines := strings.Split(strings.TrimSpace(data), "\n")
 	if len(lines) == 0 || (len(lines) == 1 && lines[0] == "") {
 		return "", nil
@@ -645,7 +684,7 @@ func normalizeJSONL(data string, idMap map[string]string) (string, error) {
 		if _, hasTombstone := m["deleted_at"]; hasTombstone {
 			continue
 		}
-		normalizeIssue(m)
+		normalizeIssue(m, loc)
 		canonicalizeIDs(m, idMap)
 		// Re-sort deps/comments after canonicalization: real IDs are random
 		// so pre-canonicalization sort may produce different orderings.
@@ -670,7 +709,7 @@ func normalizeJSONL(data string, idMap map[string]string) (string, error) {
 	return buf.String(), nil
 }
 
-func normalizeIssue(m map[string]any) {
+func normalizeIssue(m map[string]any, loc *time.Location) {
 	for _, f := range volatileFields {
 		delete(m, f)
 	}
@@ -681,14 +720,18 @@ func normalizeIssue(m map[string]any) {
 		delete(m, f)
 	}
 
-	// Normalize date-only fields (due_at, defer_until) to date-only format.
-	// SQLite stores local-timezone midnight, Dolt stores UTC midnight for
-	// the same date input (e.g. "2099-01-15"). Truncate to date to avoid
-	// false positives from timezone representation differences.
+	// Normalize date-only fields (due_at, defer_until) to the calendar date a
+	// user in loc reads. A date-only --due/--defer value is local midnight in
+	// the zone bd runs in. v0.49.6 writes that instant with the zone's own
+	// offset ("2099-01-15T00:00:00+01:00") and the candidate writes the same
+	// instant in UTC ("2099-01-14T23:00:00Z", upstream's UTC normalization),
+	// which bd show renders back as 2099-01-15 in that zone. Truncating the
+	// text of the string gives 01-15 for one and 01-14 for the other east of
+	// UTC, so convert the instant to the zone first and take its date there.
 	for _, df := range []string{"due_at", "defer_until"} {
 		if s, ok := m[df].(string); ok && s != "" {
 			if t, err := time.Parse(time.RFC3339, s); err == nil {
-				m[df] = t.Format("2006-01-02")
+				m[df] = t.In(loc).Format("2006-01-02")
 			}
 		}
 	}
@@ -910,16 +953,23 @@ func canonicalIDMap(ids []string) map[string]string {
 // list+show, canonicalizes IDs based on creation order, and diffs.
 func compareExports(t *testing.T, scenario func(w *workspace)) {
 	t.Helper()
+	compareExportsInZone(t, "", scenario)
+}
 
-	baselineWS := newWorkspace(t, baselineBin)
+// compareExportsInZone is compareExports with both binaries running in the
+// named time zone ("" is the test process's zone, see workspace.zone).
+func compareExportsInZone(t *testing.T, zone string, scenario func(w *workspace)) {
+	t.Helper()
+
+	baselineWS := newWorkspaceInZone(t, baselineBin, zone)
 	scenario(baselineWS)
 	baselineRaw := baselineWS.snapshot()
 
-	candidateWS := newWorkspace(t, candidateBin)
+	candidateWS := newWorkspaceInZone(t, candidateBin, zone)
 	scenario(candidateWS)
 	candidateRaw := candidateWS.snapshot()
 
-	diffNormalized(t,
+	diffNormalizedIn(t, baselineWS.location(),
 		baselineRaw, candidateRaw,
 		canonicalIDMap(baselineWS.createdIDs),
 		canonicalIDMap(candidateWS.createdIDs),
@@ -929,12 +979,18 @@ func compareExports(t *testing.T, scenario func(w *workspace)) {
 // diffNormalized normalizes two JSONL strings and reports differences.
 func diffNormalized(t *testing.T, baselineRaw, candidateRaw string, baselineIDMap, candidateIDMap map[string]string) {
 	t.Helper()
+	diffNormalizedIn(t, time.Local, baselineRaw, candidateRaw, baselineIDMap, candidateIDMap)
+}
 
-	baselineNorm, err := normalizeJSONL(baselineRaw, baselineIDMap)
+// diffNormalizedIn is diffNormalized for exports of bd runs in loc.
+func diffNormalizedIn(t *testing.T, loc *time.Location, baselineRaw, candidateRaw string, baselineIDMap, candidateIDMap map[string]string) {
+	t.Helper()
+
+	baselineNorm, err := normalizeJSONLIn(baselineRaw, baselineIDMap, loc)
 	if err != nil {
 		t.Fatalf("normalizing baseline: %v", err)
 	}
-	candidateNorm, err := normalizeJSONL(candidateRaw, candidateIDMap)
+	candidateNorm, err := normalizeJSONLIn(candidateRaw, candidateIDMap, loc)
 	if err != nil {
 		t.Fatalf("normalizing candidate: %v", err)
 	}
