@@ -251,7 +251,17 @@ Bazel inputs: `bazel test //... --config=ci`, with `--config=remote-exec`
 when some rc file names an executor and `--config=fork-cache` otherwise.
 `BD_PREPUSH_SUITE=rbe|cache|go` picks the mode; `go` (and the fallback when
 bazel is not installed) runs `make test-go` under a banner saying it is not
-the suite CI gates on.
+the suite CI gates on. Git exports `GIT_DIR` to a hook, absolute when the push
+comes from a linked worktree, and with it set every git command a test runs
+in its own temp directory acts on the pushing repository: test commits,
+branches and config (`core.bare`, `core.fsmonitor`, `user.name`) would land in
+the shared `.git`. So the hook runs the suite with every repository-scoped git
+variable removed (`git rev-parse --local-env-vars`, `GIT_NAMESPACE` and the
+`GIT_CONFIG_KEY_<n>`/`GIT_CONFIG_VALUE_<n>` pairs), the suite script and
+`scripts/ci/lib/test-env.sh` (`scripts/test.sh`) clear them again for a direct
+run (`scripts/ci/lib/git-env.sh`), and `scripts/pre_push_suite_test.go` pins all
+of it, including that a hook run from a linked worktree leaves that
+repository's config, refs, HEAD and index unchanged.
 
 ## Plain `go test` (Inner Loop)
 

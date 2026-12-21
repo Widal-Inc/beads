@@ -20,6 +20,7 @@ type prePushSuiteRun struct {
 	out     string
 	bazel   string
 	make    string
+	gitEnv  string // the GIT_* lines the fake bazel and make saw
 	exitErr error
 }
 
@@ -32,6 +33,7 @@ func runPrePushSuite(t *testing.T, bazel, announce string, env ...string) prePus
 	dir := t.TempDir()
 	bazelLog := filepath.Join(dir, "bazel.log")
 	makeLog := filepath.Join(dir, "make.log")
+	gitEnvLog := filepath.Join(dir, "git-env.log")
 	writeExecutable := func(name, body string) string {
 		path := filepath.Join(dir, name)
 		if err := os.WriteFile(path, []byte("#!/usr/bin/env bash\n"+body), 0o755); err != nil {
@@ -41,8 +43,10 @@ func runPrePushSuite(t *testing.T, bazel, announce string, env ...string) prePus
 	}
 	fakeBazel := writeExecutable("bazel", `if [ "$1" = info ]; then printf '%s\n' "$FAKE_ANNOUNCE" >&2; echo release 9; exit 0; fi
 printf '%s\n' "$*" >>"`+bazelLog+`"
+env | grep '^GIT_' >>"`+gitEnvLog+`" || true
 `)
 	fakeMake := writeExecutable("make", `printf '%s\n' "$*" >>"`+makeLog+`"
+env | grep '^GIT_' >>"`+gitEnvLog+`" || true
 `)
 	if bazel == "missing" {
 		fakeBazel = filepath.Join(dir, "no-such-bazel")
@@ -62,7 +66,7 @@ printf '%s\n' "$*" >>"`+bazelLog+`"
 		data, _ := os.ReadFile(path)
 		return strings.TrimSpace(string(data))
 	}
-	return prePushSuiteRun{out: string(out), bazel: read(bazelLog), make: read(makeLog), exitErr: err}
+	return prePushSuiteRun{out: string(out), bazel: read(bazelLog), make: read(makeLog), gitEnv: read(gitEnvLog), exitErr: err}
 }
 
 const announceWithExecutor = `INFO: Reading rc options for 'info' from /home/u/.bazelrc:
@@ -248,5 +252,266 @@ func TestPrePushHookRunsSuiteForLargeDiffs(t *testing.T) {
 	git("commit", "-q", "-m", "docs")
 	if prePush(head, git("rev-parse", "HEAD")) {
 		t.Errorf("pre-push ran the suite for a docs-only push")
+	}
+}
+
+// leakedGitEnv is what git hands a hook run from a linked worktree, and a
+// little more: the variables that name a repository, its index, objects and
+// config, as KEY=value pairs naming repo (the pushing repository's git dir).
+func leakedGitEnv(gitDir string) []string {
+	return []string{
+		"GIT_DIR=" + gitDir,
+		"GIT_COMMON_DIR=" + filepath.Join(gitDir, "..", ".."),
+		"GIT_INDEX_FILE=" + filepath.Join(gitDir, "index"),
+		"GIT_WORK_TREE=" + filepath.Dir(gitDir),
+		"GIT_OBJECT_DIRECTORY=" + filepath.Join(gitDir, "..", "..", "objects"),
+		"GIT_PREFIX=",
+		"GIT_NAMESPACE=leaked",
+		"GIT_CONFIG_PARAMETERS='test.leaked'='1'",
+		"GIT_CONFIG_COUNT=1",
+		"GIT_CONFIG_KEY_0=test.leaked",
+		"GIT_CONFIG_VALUE_0=1",
+	}
+}
+
+// repoScopedGitVars are the variables git scopes to one repository
+// (`git rev-parse --local-env-vars`, plus GIT_NAMESPACE): the ones a test
+// command must never inherit from a hook. TestClearGitEnvCoversGitsLocalEnvVars
+// pins the clearing code to git's own list.
+var repoScopedGitVars = map[string]bool{
+	"GIT_ALTERNATE_OBJECT_DIRECTORIES": true, "GIT_COMMON_DIR": true, "GIT_CONFIG": true,
+	"GIT_CONFIG_COUNT": true, "GIT_CONFIG_PARAMETERS": true, "GIT_DIR": true,
+	"GIT_GRAFT_FILE": true, "GIT_IMPLICIT_WORK_TREE": true, "GIT_INDEX_FILE": true,
+	"GIT_NAMESPACE": true, "GIT_NO_REPLACE_OBJECTS": true, "GIT_OBJECT_DIRECTORY": true,
+	"GIT_PREFIX": true, "GIT_REPLACE_REF_BASE": true, "GIT_SHALLOW_FILE": true,
+	"GIT_WORK_TREE": true,
+}
+
+// repoScopedGitLines returns the lines of env (KEY=value) that set a variable
+// in repoScopedGitVars or a GIT_CONFIG_KEY_<n>/GIT_CONFIG_VALUE_<n>.
+func repoScopedGitLines(env string) []string {
+	var left []string
+	for _, line := range strings.Split(env, "\n") {
+		name, _, _ := strings.Cut(line, "=")
+		if repoScopedGitVars[name] || strings.HasPrefix(name, "GIT_CONFIG_KEY_") || strings.HasPrefix(name, "GIT_CONFIG_VALUE_") {
+			left = append(left, line)
+		}
+	}
+	return left
+}
+
+// The suite drops the git variables a hook leaves in the environment before
+// it runs any test, in every mode: with GIT_DIR set, the git fixtures of the
+// tests would act on the pushing repository instead of their own directory.
+func TestPrePushSuiteClearsGitEnvInEveryMode(t *testing.T) {
+	leaked := leakedGitEnv(filepath.Join(t.TempDir(), ".git", "worktrees", "wt"))
+	for _, tc := range []struct {
+		name, bazel, announce string
+		env                   []string
+		ran                   func(prePushSuiteRun) string
+	}{
+		{"go", "present", announceWithExecutor, []string{"BD_PREPUSH_SUITE=go"}, func(r prePushSuiteRun) string { return r.make }},
+		{"go without bazel", "missing", announceWithExecutor, nil, func(r prePushSuiteRun) string { return r.make }},
+		{"cache", "present", announceWithoutExecutor, []string{"BD_PREPUSH_SUITE=cache"}, func(r prePushSuiteRun) string { return r.bazel }},
+		{"rbe", "present", announceWithExecutor, []string{"BD_PREPUSH_SUITE=rbe"}, func(r prePushSuiteRun) string { return r.bazel }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			run := runPrePushSuite(t, tc.bazel, tc.announce, append(append([]string{}, leaked...), tc.env...)...)
+			if run.exitErr != nil {
+				t.Fatalf("suite failed: %v\n%s", run.exitErr, run.out)
+			}
+			if tc.ran(run) == "" {
+				t.Fatalf("the suite ran no test command\n%s", run.out)
+			}
+			if left := repoScopedGitLines(run.gitEnv); len(left) > 0 {
+				t.Errorf("the test command still saw git variables: %q", left)
+			}
+		})
+	}
+}
+
+// bashOutput runs script under bash with env as its whole environment and
+// returns its stdout.
+func bashOutput(t *testing.T, env []string, script string) string {
+	t.Helper()
+	cmd := exec.Command(requireHostTool(t, "bash"), "-c", script)
+	cmd.Dir = sourceRepoRoot(t)
+	cmd.Env = append([]string{"PATH=" + os.Getenv("PATH")}, env...)
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("bash: %v\n%s", err, out)
+	}
+	return string(out)
+}
+
+// beads_clear_git_env covers every variable git itself scopes to one
+// repository, so a new git release that adds one fails here, not in a leaked
+// push.
+func TestClearGitEnvCoversGitsLocalEnvVars(t *testing.T) {
+	git := requireHostTool(t, "git")
+	cmd := exec.Command(git, "rev-parse", "--local-env-vars")
+	cmd.Env = oracleAEnv()
+	names, err := cmd.Output()
+	if err != nil {
+		t.Fatalf("git rev-parse --local-env-vars: %v", err)
+	}
+	var env []string
+	for _, name := range strings.Fields(string(names)) {
+		env = append(env, name+"=leaked")
+	}
+	env = append(env, "GIT_NAMESPACE=leaked", "GIT_CONFIG_KEY_3=k", "GIT_CONFIG_VALUE_3=v",
+		"GIT_CONFIG_GLOBAL=/kept/global", "GIT_CONFIG_NOSYSTEM=1", "GIT_CEILING_DIRECTORIES=/kept")
+	out := bashOutput(t, env, `source scripts/ci/lib/git-env.sh; beads_clear_git_env; env | grep '^GIT_' | sort`)
+	want := "GIT_CEILING_DIRECTORIES=/kept\nGIT_CONFIG_GLOBAL=/kept/global\nGIT_CONFIG_NOSYSTEM=1\n"
+	if out != want {
+		t.Errorf("git variables left after beads_clear_git_env:\n%s\nwant:\n%s", out, want)
+	}
+}
+
+// The hermetic test environment wrapper (scripts/test.sh, pr-core) clears
+// them too, for a `make test-go` run from any hook or script.
+func TestTestEnvEnterClearsGitEnv(t *testing.T) {
+	out := bashOutput(t, append(leakedGitEnv("/leaked/.git/worktrees/wt"), "TMPDIR="+t.TempDir()),
+		`source scripts/ci/lib/test-env.sh; beads_test_env_enter; env | grep '^GIT_' | sort`)
+	for _, line := range repoScopedGitLines(out) {
+		t.Errorf("beads_test_env_enter left %s", line)
+	}
+}
+
+// TestPrePushHookLeavesThePushingRepositoryAlone runs the hook the way git
+// runs it from a linked worktree (GIT_DIR names the worktree's admin
+// directory, absolute) with a suite whose git fixtures behave like the tests
+// that leaked: they run git in a temp directory of their own. Afterwards the
+// pushing repository's config, refs, HEAD and index must be what they were.
+func TestPrePushHookLeavesThePushingRepositoryAlone(t *testing.T) {
+	bash := requireHostTool(t, "bash")
+	root := t.TempDir()
+	bin := filepath.Join(root, "bin")
+	if err := os.Mkdir(bin, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	// A PATH without bd, so the managed beads section is a no-op.
+	for _, tool := range []string{"bash", "cat", "git", "grep", "mktemp", "env", "sort"} {
+		if err := os.Symlink(requireHostTool(t, tool), filepath.Join(bin, tool)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	identity := []string{
+		"GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@example.com",
+		"GIT_COMMITTER_NAME=t", "GIT_COMMITTER_EMAIL=t@example.com",
+	}
+	base := append(oracleAEnv(identity...), "PATH="+bin, "HOME="+root, "TMPDIR="+root)
+	git := func(dir string, args ...string) string {
+		t.Helper()
+		cmd := exec.Command(filepath.Join(bin, "git"), args...)
+		cmd.Dir = dir
+		cmd.Env = base
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+		return strings.TrimSpace(string(out))
+	}
+
+	main := filepath.Join(root, "main")
+	if err := os.Mkdir(main, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	git(main, "init", "-q", "-b", "main")
+	git(main, "commit", "-q", "--allow-empty", "-m", "base")
+	worktree := filepath.Join(root, "wt")
+	git(main, "worktree", "add", "-q", "-b", "feature", worktree)
+	if err := os.WriteFile(filepath.Join(worktree, "a.go"), []byte("package a\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	git(worktree, "add", "a.go")
+	git(worktree, "commit", "-q", "-m", "go change")
+	head := git(worktree, "rev-parse", "HEAD")
+	adminDir := git(worktree, "rev-parse", "--absolute-git-dir")
+
+	envSeen := filepath.Join(root, "suite-env")
+	suite := `#!/usr/bin/env bash
+set -eu
+env | grep '^GIT_' >"` + envSeen + `" || true
+# What the leaking tests did: git fixtures run in a directory of their own.
+dir="$(mktemp -d)"
+cd "$dir"
+git init -q -b main
+git config user.name t
+git config user.email t@example.com
+git commit -q --allow-empty -m "init"
+git branch leaked-branch
+git checkout -q -b leaked-checkout
+git update-ref refs/heads/decoy/leaked HEAD
+git config test.value leaked
+git config core.fsmonitor "$dir/fsmonitor"
+git config core.bare true
+`
+	if err := os.MkdirAll(filepath.Join(worktree, "scripts"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(worktree, "scripts", "pre-push-suite.sh"), []byte(suite), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	// snapshot is everything the leak rewrote: the shared config, every ref,
+	// both HEADs, the worktree's index, and the registered worktrees.
+	snapshot := func() string {
+		t.Helper()
+		config, err := os.ReadFile(filepath.Join(main, ".git", "config"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return strings.Join([]string{
+			string(config),
+			git(main, "for-each-ref"),
+			git(main, "symbolic-ref", "HEAD"),
+			git(main, "rev-parse", "HEAD"),
+			git(worktree, "symbolic-ref", "HEAD"),
+			git(worktree, "rev-parse", "HEAD"),
+			git(worktree, "ls-files", "-s"),
+			git(main, "worktree", "list", "--porcelain"),
+		}, "\n--\n")
+	}
+	before := snapshot()
+
+	hook := filepath.Join(sourceRepoRoot(t), ".githooks", "pre-push")
+	cmd := exec.Command(bash, hook, "origin", "https://example.com/r.git")
+	cmd.Dir = worktree
+	cmd.Env = append(append([]string{}, base...), leakedGitEnvFor(adminDir, main, worktree)...)
+	cmd.Stdin = strings.NewReader("refs/heads/feature " + head + " refs/heads/feature 0000000000000000000000000000000000000000\n")
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("pre-push: %v\n%s", err, out)
+	}
+
+	if _, err := os.Stat(envSeen); err != nil {
+		t.Fatalf("the hook did not run the suite: %v", err)
+	}
+	seen, err := os.ReadFile(envSeen)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if left := repoScopedGitLines(string(seen)); len(left) > 0 {
+		t.Errorf("the suite still saw git variables: %q", left)
+	}
+	if after := snapshot(); after != before {
+		t.Errorf("the push-time suite changed the pushing repository:\nbefore:\n%s\nafter:\n%s", before, after)
+	}
+}
+
+// leakedGitEnvFor is leakedGitEnv for a real linked worktree: git exports
+// GIT_DIR (and nothing that names the index or work tree) to a hook there, and
+// the rest are what a shell or wrapper might add on top.
+func leakedGitEnvFor(adminDir, main, worktree string) []string {
+	return []string{
+		"GIT_DIR=" + adminDir,
+		"GIT_COMMON_DIR=" + filepath.Join(main, ".git"),
+		"GIT_INDEX_FILE=" + filepath.Join(adminDir, "index"),
+		"GIT_WORK_TREE=" + worktree,
+		"GIT_OBJECT_DIRECTORY=" + filepath.Join(main, ".git", "objects"),
+		"GIT_NAMESPACE=leaked",
+		"GIT_CONFIG_COUNT=1",
+		"GIT_CONFIG_KEY_0=test.leaked",
+		"GIT_CONFIG_VALUE_0=1",
 	}
 }

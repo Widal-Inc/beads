@@ -21,6 +21,13 @@ set -euo pipefail
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$repo_root"
 
+# git exports GIT_DIR (and with it the other repository-location variables) to
+# a hook. Every suite mode runs tests whose git fixtures would then act on this
+# repository, not on their own temp directory. Drop them before anything runs.
+# shellcheck source=ci/lib/git-env.sh
+source "$repo_root/scripts/ci/lib/git-env.sh"
+beads_clear_git_env
+
 bazel_bin="${BAZEL:-bazel}"
 make_bin="${MAKE:-make}"
 mode="${BD_PREPUSH_SUITE:-auto}"

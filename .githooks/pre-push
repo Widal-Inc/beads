@@ -90,7 +90,26 @@ done <<< "$push_refs"
 
 if [ "$suite_needed" -eq 1 ]; then
     repo_root="$(git rev-parse --show-toplevel)"
-    "$repo_root/scripts/pre-push-suite.sh" </dev/null
+    # git exports GIT_DIR to a hook, absolute from a linked worktree
+    # (<repo>/.git/worktrees/<name>), and with it set every git command a test
+    # runs in its own temp directory acts on this repository instead: test
+    # commits, branches and config land in the real, shared .git. The suite
+    # runs in a subshell that drops every variable git scopes to one
+    # repository (git's own list, `git rev-parse --local-env-vars`, plus the
+    # GIT_CONFIG_KEY_<n>/GIT_CONFIG_VALUE_<n> pairs), so the tests start with
+    # none of them and the beads section below still sees the hook's own
+    # environment. scripts/pre-push-suite.sh drops them again for a direct run.
+    (
+        for _git_var in $(git rev-parse --local-env-vars) GIT_NAMESPACE; do
+            unset "$_git_var"
+        done
+        for _git_var in $(compgen -e); do
+            case "$_git_var" in
+                GIT_CONFIG_KEY_* | GIT_CONFIG_VALUE_*) unset "$_git_var" ;;
+            esac
+        done
+        exec "$repo_root/scripts/pre-push-suite.sh" </dev/null
+    )
 fi
 
 exec < <(printf '%s\n' "$push_refs")
