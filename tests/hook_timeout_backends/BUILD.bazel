@@ -1,5 +1,7 @@
 load("@rules_shell//shell:sh_test.bzl", "sh_test")
 
+exports_files(["fixtures/toybox-0.8.15-x86_64"])
+
 # The tracked git hook shims (.githooks/*, managed section only) against real
 # timeout implementations: GNU coreutils and perl from the executor, and
 # static uutils coreutils, busybox and toybox builds pinned in MODULE.bazel,

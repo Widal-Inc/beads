@@ -397,11 +397,15 @@ http_file(
     urls = ["https://busybox.net/downloads/binaries/1.35.0-x86_64-linux-musl/busybox"],
 )
 
-http_file(
+# Keep the upstream Toybox binary in the checkout: a hosted runner timed
+# out reaching landley.net, preventing the hook backend test from running.
+# The local repository still verifies the original upstream SHA-256.
+vendored_file = use_repo_rule("//tools/bazel:vendored_file.bzl", "vendored_file")
+
+vendored_file(
     name = "toybox_static",
-    executable = True,
+    src = "//tests/hook_timeout_backends:fixtures/toybox-0.8.15-x86_64",
     sha256 = "38e03ffd8aead8ca26833e1e5c90a9ea7250f3719c29d779ebff7aa55c9d2dac",
-    urls = ["https://landley.net/toybox/downloads/binaries/0.8.15/toybox-x86_64"],
 )
 
 http_archive(
