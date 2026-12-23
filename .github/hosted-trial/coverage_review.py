@@ -10,7 +10,7 @@ REPO = "Widal-Inc/beads"
 REPO_ID = 1478909940
 PLAN = "12f36289c60c04516d92990a40c499b666d5f237f5d3deab64d69db72fb5c577"
 TRIAL = "e81ee9d54b18f03ee1dd63e37c741aadcc7f09bb8032535527bcc736c5f237b3"
-PR = "63160e49d17ea4afc553caf1f0a9fc05e269098e6c2453a6796f541a109bab7c"
+PR = "c8cb695fa971276bbb32a18a64c2be2fed77ff0553fbc1c4c988539701f7f72e"
 # Pins in the protected verifier, independent of the PR and collector inputs.
 SOURCES = {
     ".github/hosted-trial/workflow.yml": TRIAL,

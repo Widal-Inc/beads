@@ -1261,12 +1261,15 @@ func TestForkFullCoverageGate(t *testing.T) {
 	if job.If != forkFullIf || job.RunsOn != "ubuntu-24.04" || job.ContinueOnError || job.Strategy.FailFast || !slices.Equal(job.Strategy.Matrix.Target, wantCells) || !reflect.DeepEqual(job.Permissions, map[string]any{"contents": "read"}) {
 		t.Fatalf("fork qualification job does not require every hosted lane: %+v", job)
 	}
-	for _, step := range job.Steps {
+	if len(job.Steps) != 6 {
+		t.Fatal("fork qualification commands drifted")
+	}
+	for _, step := range job.Steps[:5] {
 		if step.If != "" || step.ContinueOnError != nil {
 			t.Fatalf("fork qualification can skip or ignore a step: %+v", step)
 		}
 	}
-	if len(job.Steps) != 5 || !reflect.DeepEqual(job.Steps[0].With, map[string]string{
+	if !reflect.DeepEqual(job.Steps[0].With, map[string]string{
 		"persist-credentials": "false", "ref": "${{ github.sha }}", "fetch-depth": "2",
 	}) ||
 		job.Steps[1].Run != "python3 -B .github/fork-ci/full.py preflight" ||
@@ -1274,6 +1277,10 @@ func TestForkFullCoverageGate(t *testing.T) {
 		job.Steps[3].Run != `python3 -B .github/fork-ci/full.py execute "$LANE"` || job.Steps[3].Env["LANE"] != "${{ matrix.target }}" ||
 		job.Steps[4].Uses != "actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a" || job.Steps[4].With["if-no-files-found"] != "error" {
 		t.Fatal("fork qualification commands drifted")
+	}
+	diagnostic := job.Steps[5]
+	if diagnostic.If != "${{ failure() }}" || diagnostic.ContinueOnError != nil || diagnostic.Uses != job.Steps[4].Uses || diagnostic.With["path"] != "${{ runner.temp }}/fork-full/failure" || diagnostic.With["if-no-files-found"] != "warn" {
+		t.Fatal("fork failure evidence step drifted")
 	}
 	gate := pr.job(t, "ci-gate")
 	step := gate.step(t, "Evaluate CI gate")

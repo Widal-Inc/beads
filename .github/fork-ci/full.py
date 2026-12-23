@@ -2,6 +2,7 @@
 import argparse
 import json
 import os
+import shutil
 from pathlib import Path
 import subprocess
 import sys
@@ -90,6 +91,39 @@ def report(cell, out):
     (out / "fork-cases.json").write_text(json.dumps(data, sort_keys=True))
 
 
+def preserve_failure(cell, out, logs):
+    """Save the full Bazel console and failed shard outputs for diagnosis."""
+    console = out / f"{cell}.log"
+    if not console.is_file():
+        return
+    destination = out / "failure"
+    destination.mkdir()
+    shutil.copyfile(console, destination / console.name)
+    bep = out / f"{cell}.bep"
+    if not bep.is_file():
+        return
+    plan = targets(cell)
+    with bep.open() as stream:
+        for line in stream:
+            event = json.loads(line)
+            result = event.get("testResult")
+            if not result or result.get("status") == "PASSED":
+                continue
+            test_id = event["id"]["testResult"]
+            label, shard = test_id["label"], test_id["shard"]
+            # Paths are derived from the reviewed plan, never from artifact URIs.
+            require(label in plan and 1 <= shard <= plan[label], "unexpected failed shard")
+            xml = Path(testlog_xmls(str(logs), label, plan[label])[shard - 1])
+            for source in (xml, xml.with_name("test.log")):
+                if source.is_file():
+                    target = destination / source.relative_to(logs)
+                    target.parent.mkdir(parents=True, exist_ok=True)
+                    shutil.copyfile(source, target)
+                else:
+                    print("Missing failed shard output:", source, file=sys.stderr)
+            print("Failed test shard:", label, shard, flush=True)
+
+
 def execute(cell):
     out = Path(os.environ["RUNNER_TEMP"]) / "fork-full"
     out.mkdir()
@@ -100,7 +134,14 @@ def execute(cell):
         selection += ["--", "-" + PURE]
     if cell == "proxied":
         selection.insert(0, "--test_env=PATH=" + socat_path(out))
-    test(cell, out, *selection)
+    try:
+        test(cell, out, *selection)
+    except (subprocess.CalledProcessError, ValueError):
+        try:
+            preserve_failure(cell, out, Path("bazel-testlogs"))
+        except (OSError, ValueError, KeyError) as error:
+            print("Could not preserve every failure output:", error, file=sys.stderr)
+        raise
     bep = ["--bep", str(out / f"{cell}.bep")]
     checks = ["python3", "tools/bazel/check_testcases.py", *bep]
     if cell == "integration":

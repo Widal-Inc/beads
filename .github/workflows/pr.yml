@@ -1600,6 +1600,14 @@ jobs:
           path: ${{ runner.temp }}/fork-full/fork-cases.json
           if-no-files-found: error
           retention-days: 7
+      - name: Preserve failed test evidence
+        if: ${{ failure() }}
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        with:
+          name: fork-failure-${{ matrix.target }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/fork-full/failure
+          if-no-files-found: warn
+          retention-days: 7
 
   ci-gate:
     name: CI Gate / Required

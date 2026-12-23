@@ -32,7 +32,14 @@ class ForkCoverage(unittest.TestCase):
         self.assertEqual(JOB["steps"][2]["run"], "bash .github/hosted-trial/setup.sh --fork-full")
         self.assertIn("fork-full", FLOW["jobs"]["ci-gate"]["needs"])
         self.assertEqual(GATE["env"]["FORK_FULL"], "${{ needs.fork-full.result }}")
-        self.assertTrue(all("if" not in step and "continue-on-error" not in step for step in JOB["steps"]))
+        self.assertEqual(len(JOB["steps"]), 6)
+        self.assertTrue(all("if" not in step and "continue-on-error" not in step for step in JOB["steps"][:5]))
+        diagnostic = JOB["steps"][5]
+        self.assertEqual(diagnostic["if"], "${{ failure() }}")
+        self.assertNotIn("continue-on-error", diagnostic)
+        self.assertEqual(diagnostic["uses"], JOB["steps"][4]["uses"])
+        self.assertEqual(diagnostic["with"]["path"], "${{ runner.temp }}/fork-full/failure")
+        self.assertEqual(diagnostic["with"]["if-no-files-found"], "warn")
 
     def test_userns_grant_is_executable_scoped_and_fail_closed(self):
         unshare = "/usr/bin/unshare"
@@ -211,6 +218,50 @@ class ForkCoverage(unittest.TestCase):
             with mock.patch.object(full, "testlog_xmls", return_value=[path]):
                 with self.assertRaises(ValueError):
                     full.census("http", Path(tmp))
+
+    def test_preserve_failed_shard_outputs(self):
+        label = "//internal/httpclient:httpclient_test"
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            out, logs = root / "out", root / "logs"
+            out.mkdir()
+            (out / "integration.log").write_text("complete console\n")
+            events = []
+            for shard, status in ((1, "PASSED"), (2, "FAILED")):
+                path = logs / "internal/httpclient/httpclient_test" / f"shard_{shard}_of_2"
+                path.mkdir(parents=True)
+                (path / "test.log").write_text(f"shard {shard} log\n")
+                (path / "test.xml").write_text(f"<testsuite name='{shard}'/>\n")
+                events.append({"id": {"testResult": {"label": label, "shard": shard}},
+                               "testResult": {"status": status}})
+            (out / "integration.bep").write_text("\n".join(map(json.dumps, events)))
+            full.preserve_failure("integration", out, logs)
+            failure = out / "failure"
+            self.assertEqual((failure / "integration.log").read_text(), "complete console\n")
+            copied = {str(path.relative_to(failure)): path.read_text()
+                      for path in failure.rglob("test.*")}
+            self.assertEqual(copied, {
+                "internal/httpclient/httpclient_test/shard_2_of_2/test.log": "shard 2 log\n",
+                "internal/httpclient/httpclient_test/shard_2_of_2/test.xml": "<testsuite name='2'/>\n",
+            })
+
+    def test_failed_lane_keeps_original_failure_and_console(self):
+        error = subprocess.CalledProcessError(3, ["bazel", "test"])
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.dict(os.environ, RUNNER_TEMP=tmp):
+            def execute(cell, out, *selection):
+                (out / f"{cell}.log").write_text("complete failure console\n")
+                raise error
+
+            with mock.patch.object(full, "capture", return_value=""), \
+                 mock.patch.object(full, "check_graph"), \
+                 mock.patch.object(full, "test", side_effect=execute), \
+                 mock.patch.object(full, "run") as run:
+                with self.assertRaises(subprocess.CalledProcessError) as raised:
+                    full.execute("integration")
+                self.assertIs(raised.exception, error)
+                run.assert_not_called()
+            path = Path(tmp) / "fork-full/failure/integration.log"
+            self.assertEqual(path.read_text(), "complete failure console\n")
 
     def test_validation_errors_stop_lane(self):
         for cell in full.CELLS:
