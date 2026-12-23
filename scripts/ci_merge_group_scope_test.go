@@ -280,6 +280,11 @@ func TestCIScopeJobsReadTheScope(t *testing.T) {
 			switch jobName {
 			case ciScopeJob:
 				continue
+			case "fork-full":
+				if name != "pr.yml" || job.If != forkFullIf || !slices.Equal(job.Needs, []string{ciScopeJob}) {
+					t.Errorf("%s fork-full must run only on the downstream same-repository PR scope", name)
+				}
+				continue
 			case "ci-gate":
 				if !contains(job.Needs, ciScopeJob) || job.If != "${{ always() }}" {
 					t.Errorf("%s ci-gate: needs %v, if %q; want it to need %s and always run", name, job.Needs, job.If, ciScopeJob)
@@ -908,7 +913,7 @@ func TestCIScopeCoversEveryGatedJobOnMain(t *testing.T) {
 		step := w.job(t, "ci-gate").step(t, "Evaluate CI gate")
 		for key, value := range step.Env {
 			m := regexp.MustCompile(`^\$\{\{ needs\.([a-z0-9-]+)\.(result|outputs\.[a-z0-9-]+)`).FindStringSubmatch(value)
-			if m == nil || m[1] == ciScopeJob || m[1] == "bazel" {
+			if m == nil || m[1] == ciScopeJob || m[1] == "bazel" || (name == "pr.yml" && m[1] == "fork-full" && key == "FORK_FULL") {
 				continue
 			}
 			sw := ciScopeJobSwitch[name][m[1]]
@@ -1240,5 +1245,81 @@ func TestCIScopePushConcurrency(t *testing.T) {
 				t.Errorf("%s concurrency group for %s = %q: keyed on the commit (or equal to the push group %q); want the PR number or the queue ref", name, other["github.event_name"], g, ga)
 			}
 		}
+	}
+}
+
+// The downstream fork has no Blacksmith or rbe-west execution. A separate
+// complete local job matrix is required on its same-repository PRs only.
+const forkFullIf = "${{ needs.scope.outputs.linux == 'true' && github.event_name == 'pull_request' && github.repository_id == '1478909940' && github.event.pull_request.head.repo.id == 1478909940 && github.event.pull_request.base.repo.id == 1478909940 }}"
+
+func TestForkFullCoverageGate(t *testing.T) {
+	requireHostTool(t, "bash")
+	requireHostTool(t, "jq")
+	pr := readCIWorkflow(t, "pr.yml")
+	job := pr.job(t, "fork-full")
+	wantCells := []string{"cmd", "store", "http", "backend", "integration", "proxied", "server-storage", "cmd-dolt", "doltserver"}
+	if job.If != forkFullIf || job.RunsOn != "ubuntu-24.04" || job.ContinueOnError || job.Strategy.FailFast || !slices.Equal(job.Strategy.Matrix.Target, wantCells) || !reflect.DeepEqual(job.Permissions, map[string]any{"contents": "read"}) {
+		t.Fatalf("fork qualification job does not require every hosted lane: %+v", job)
+	}
+	for _, step := range job.Steps {
+		if step.If != "" || step.ContinueOnError != nil {
+			t.Fatalf("fork qualification can skip or ignore a step: %+v", step)
+		}
+	}
+	if len(job.Steps) != 5 || !reflect.DeepEqual(job.Steps[0].With, map[string]string{
+		"persist-credentials": "false", "ref": "${{ github.sha }}", "fetch-depth": "2",
+	}) ||
+		job.Steps[1].Run != "python3 -B .github/fork-ci/full.py preflight" ||
+		job.Steps[2].Run != "bash .github/hosted-trial/setup.sh" ||
+		job.Steps[3].Run != `python3 -B .github/fork-ci/full.py execute "$LANE"` || job.Steps[3].Env["LANE"] != "${{ matrix.target }}" ||
+		job.Steps[4].Uses != "actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a" || job.Steps[4].With["if-no-files-found"] != "error" {
+		t.Fatal("fork qualification commands drifted")
+	}
+	gate := pr.job(t, "ci-gate")
+	step := gate.step(t, "Evaluate CI gate")
+	if !contains(gate.Needs, "fork-full") || step.Env["FORK_FULL"] != "${{ needs.fork-full.result }}" {
+		t.Fatal("required gate does not read the whole fork matrix result")
+	}
+	eventFile := filepath.Join(t.TempDir(), "event.json")
+	if err := os.WriteFile(eventFile, []byte(`{"repository":{"id":1478909940},"pull_request":{"head":{"repo":{"id":1478909940}},"base":{"repo":{"id":1478909940}}}}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	lanes := bazelPRCallLanesFor(t, "pull_request")
+	scenario := func() bazelGateScenario {
+		sc := prGateFor(t, lanes, "pull_request", "local")
+		sc.flags = map[string]string{"GITHUB_REPOSITORY_ID": "1478909940", "GITHUB_REPOSITORY": "Widal-Inc/beads", "GITHUB_EVENT_PATH": eventFile, "BAZEL_CMD_DOLT_REQUIRED": "true"}
+		sc.results = map[string]string{"fork-full": "success"}
+		return sc
+	}
+	if pass, log := runPRGateStep(t, step, scenario()); !pass || !strings.Contains(log, "ok: FORK_FULL=success") {
+		t.Fatalf("full fork run rejected: %s", log)
+	}
+	for _, result := range []string{"failure", "cancelled", "skipped", ""} {
+		sc := scenario()
+		sc.results["fork-full"] = result
+		if pass, log := runPRGateStep(t, step, sc); pass {
+			t.Errorf("fork result %q passed: %s", result, log)
+		}
+	}
+	for _, lane := range []string{bazelJobName, bazelPureJobName, bazelReleaseCrossJobName, bazelDoltJobName, bazelPackageMCPJobName, bazelPackageNPMJobName} {
+		for _, result := range []string{"failure", "cancelled", "skipped", ""} {
+			sc := scenario()
+			sc.outputs[lane] = result
+			if pass, log := runPRGateStep(t, step, sc); pass {
+				t.Errorf("fork normal lane %s=%q passed: %s", lane, result, log)
+			}
+		}
+	}
+	for _, bad := range []string{"GITHUB_REPOSITORY_ID", "GITHUB_EVENT_PATH"} {
+		sc := scenario()
+		sc.flags[bad] = ""
+		if pass, log := runPRGateStep(t, step, sc); pass {
+			t.Errorf("missing %s passed: %s", bad, log)
+		}
+	}
+	sc := scenario()
+	sc.enabled = "true"
+	if pass, log := runPRGateStep(t, step, sc); pass {
+		t.Errorf("inconsistent local execution passed: %s", log)
 	}
 }

@@ -1,0 +1,129 @@
+"""Full local qualification for same-repository PRs in the Widal fork."""
+import argparse
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import xml.etree.ElementTree as ET
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "hosted-trial"))
+from identity import digest, git, require, resources
+from observations import xml_case
+from run import SHARDS, capture, run, test
+from verify import EMBEDDED, PLAN, PURE, check_graph, targets
+from equivalence import testlog_xmls
+
+CELLS = (*EMBEDDED, "integration", "proxied", "server-storage", "cmd-dolt", "doltserver")
+REPO_ID = 1478909940
+CA_LABEL = "//internal/httpclient:httpclient_served_test"
+CA_CASE = "TestCAFileHygieneRefusesGroupWritableFile"
+CA_SKIP = f"{CA_LABEL} {CA_CASE} other"
+SOCAT_VERSION = "1.8.0.0-4ubuntu0.1"
+SOCAT_SHA256 = "46e854289b6b1c97e28be5d9293bea61e8633d00d6a65d9513f019c7232696fe"
+
+
+def preflight():
+    event = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text())
+    pr = event["pull_request"]
+    for repo in (event["repository"], pr["head"]["repo"], pr["base"]["repo"]):
+        require(repo["id"] == REPO_ID and repo["private"] is False, "unexpected repository")
+    require(os.environ["GITHUB_EVENT_NAME"] == "pull_request" and
+            os.environ["GITHUB_REPOSITORY_ID"] == str(REPO_ID), "unexpected event")
+    require(os.environ["RUNNER_ENVIRONMENT"] == "github-hosted" and
+            os.environ["RUNNER_OS"] == "Linux" and os.environ["RUNNER_ARCH"] == "X64", "unexpected worker")
+    sha, tree, *parents = git("show", "-s", "--format=%H %T %P", "HEAD").split()
+    require(sha == os.environ["GITHUB_SHA"] and parents == [pr["base"]["sha"], pr["head"]["sha"]],
+            "checkout is not the event merge")
+    require(not git("status", "--porcelain", "--untracked-files=all"), "dirty checkout")
+    resources()
+    print("Merge", sha, "tree", tree, "base/head", *parents, "run", os.environ["GITHUB_RUN_ID"],
+          "attempt", os.environ["GITHUB_RUN_ATTEMPT"])
+
+
+def socat_path(out):
+    """Install the same checked Ubuntu package used in the local qualification."""
+    run("apt-get", "download", f"socat={SOCAT_VERSION}", cwd=out)
+    package, = out.glob("socat_*.deb")
+    require(digest(package) == SOCAT_SHA256, "unexpected socat package")
+    root = out / "socat"
+    run("dpkg-deb", "-x", str(package), str(root))
+    binary = root / "usr/bin/socat"
+    run(str(binary), "-V")
+    return str(binary.parent) + ":/usr/local/bin:/usr/bin:/bin"
+
+
+def census(cell, out):
+    source = Path("tools/bazel/skip_census.txt")
+    if cell != "http":
+        return source
+    # The upstream worker's group layout skips this test; a non-root worker
+    # with a usable supplementary group can pass it. Require the exact case
+    # to exist once and admit a pass by removing only that stale census row.
+    cases = []
+    for path in testlog_xmls("bazel-testlogs", CA_LABEL, PLAN[cell][CA_LABEL]):
+        cases.extend(tc for tc in ET.parse(path).iter("testcase") if tc.get("name") == CA_CASE)
+    case, = cases
+    status = xml_case(case)["status"]
+    require(status in ("pass", "skip"), "CA hygiene case did not complete")
+    if status == "skip":
+        return source
+    lines = source.read_text().splitlines()
+    require(lines.count(CA_SKIP) == 1, "expected one environment-specific census row")
+    destination = out / "skip_census.txt"
+    destination.write_text("\n".join(line for line in lines if line != CA_SKIP) + "\n")
+    print("Actual passing case replaces upstream environment skip:", CA_CASE)
+    return destination
+
+
+def report(cell, out):
+    """Keep auditable case names/statuses without raw test logs or environment."""
+    shards = []
+    for label, count in sorted(targets(cell).items()):
+        for shard, name in enumerate(testlog_xmls("bazel-testlogs", label, count), 1):
+            path = Path(name)
+            shards.append({"label": label, "shard": shard, "xml_sha256": digest(path),
+                           "cases": [xml_case(case) for case in ET.parse(path).iter("testcase")]})
+    data = {"cell": cell, "merge": git("rev-parse", "HEAD"), "tree": git("rev-parse", "HEAD^{tree}"),
+            "run": os.environ["GITHUB_RUN_ID"], "attempt": os.environ["GITHUB_RUN_ATTEMPT"],
+            "bep_sha256": digest(out / f"{cell}.bep"), "shards": shards}
+    (out / "fork-cases.json").write_text(json.dumps(data, sort_keys=True))
+
+
+def execute(cell):
+    out = Path(os.environ["RUNNER_TEMP"]) / "fork-full"
+    out.mkdir()
+    require(not capture("bazel", "query", "attr(flaky, 1, tests(//...))"), "flaky targets")
+    check_graph(cell, out)
+    selection = list(targets(cell)) if cell in EMBEDDED else ["//..."]
+    if cell == "integration":
+        selection += ["--", "-" + PURE]
+    if cell == "proxied":
+        selection.insert(0, "--test_env=PATH=" + socat_path(out))
+    test(cell, out, *selection)
+    bep = ["--bep", str(out / f"{cell}.bep")]
+    checks = ["python3", "tools/bazel/check_testcases.py", *bep]
+    if cell == "integration":
+        run(*checks, "--not-go", "//tools/bazel:dolt_version_test", "--not-go", "//scripts/repochecks:all")
+        run("bazel", "build", "--config=integration", "--@rules_go//go/config:race",
+            "--keep_going", "--output_groups=nogo_fix", "--", "//internal/testutil/integration:integration")
+    else:
+        run(*checks, "--skip-census", str(census(cell, out)))
+    if cell in SHARDS:
+        run("python3", "tools/bazel/check_shard_coverage.py", *bep, *SHARDS[cell])
+    if cell == "server-storage":
+        run("python3", "tools/bazel/shard_budget.py", *bep)
+    report(cell, out)
+    print("Full local qualification passed:", cell)
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    commands = parser.add_subparsers(dest="command", required=True)
+    commands.add_parser("preflight")
+    commands.add_parser("execute").add_argument("cell", choices=CELLS)
+    args = parser.parse_args()
+    if args.command == "preflight":
+        preflight()
+    else:
+        execute(args.cell)
