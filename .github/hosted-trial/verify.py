@@ -39,14 +39,13 @@ def configured(cell, rows):
     include = {tag for tag in filters.split(",") if not tag.startswith("-")}
     exclude = {"manual"} | {tag[1:] for tag in filters.split(",") if tag.startswith("-")}
     actual = {}
-    for row in rows:
-        label, count, tags = row.split("|")
+    for label, count, tags in rows:
         label = re.sub(r"^@{1,2}(?:_main)?(?=//)", "", label)
-        tags = set(tags.split(","))
+        tags = set(tags)
         if exclude & tags or (include and not include & tags):
             continue
         require(label not in actual, f"duplicate configuration {label}")
-        actual[label] = max(1, int(count))
+        actual[label] = max(1, count)
     if cell == "integration":
         require(actual.pop(PURE) == 16, "integration exclusion drift")
     cells = EMBEDDED if CONFIG[cell] == "embedded" else (cell,)
@@ -55,15 +54,51 @@ def configured(cell, rows):
     require(actual and actual == expected, f"configured graph drift {actual.items() ^ expected.items()}")
 
 
+def configured_rows(raw, labels):
+    rows = []
+    seen = set()
+    for result in json.loads(raw)["results"]:
+        target = result["target"]
+        rule = target["rule"]
+        label = rule["name"]
+        require(target["type"] == "RULE" and rule["ruleClass"].endswith("_test") and
+                label in labels and label not in seen, f"unexpected configured test {label}")
+        seen.add(label)
+        attrs = {attr["name"]: attr for attr in rule["attribute"]}
+        require(len(attrs) == len(rule["attribute"]), f"duplicate attributes {label}")
+        shards, tags = attrs["shard_count"], attrs["tags"]
+        count, values = shards["intValue"], tags.get("stringListValue", [])
+        require(shards["type"] == "INTEGER" and type(count) is int and count >= -1 and
+                tags["type"] == "STRING_LIST" and isinstance(values, list) and
+                "selectorList" not in shards and "selectorList" not in tags and
+                all(isinstance(tag, str) for tag in values), f"invalid test attributes {label}")
+        rows.append((label, count, values))
+    require(seen == labels, f"configured test inventory drift {seen ^ labels}")
+    return rows
+
+
 def check_graph(cell, out):
-    args = ["bazel", "cquery", 'kind(".*_test rule", //...)',
-            "--@rules_go//go/config:race", "--output=starlark",
-            '--starlark:expr=str(target.label)+"|"+str(target.rule.attr.shard_count)+"|"+",".join(target.rule.attr.tags)']
+    # Discover all workspace test rules before analysis. A wildcard cquery
+    # also configures unrelated non-test rules (including release_cross).
+    discovery = subprocess.check_output(
+        ["bazel", "query", 'kind(".*_test rule", //...)', "--output=label"], text=True)
+    (out / "test-labels.txt").write_text(discovery)
+    labels = discovery.splitlines()
+    require(labels and len(labels) == len(set(labels)) and all(label.startswith("//") for label in labels),
+            "invalid discovered test inventory")
+    # Bazel 9's JSON proto formatter exposes configured attributes, including
+    # defaults and resolved selects, without relying on Starlark provider fields.
+    # Select the target configuration: some test rules also occur as
+    # dependencies in a different configuration (e.g. pure Go).
+    args = ["bazel", "cquery", "config(set(" + " ".join(labels) + "), target)",
+            "--universe_scope=" + ",".join(labels), "--@rules_go//go/config:race",
+            "--output=jsonproto", "--proto:output_rule_attrs=shard_count,tags",
+            "--noproto:rule_inputs_and_outputs"]
     if cell in ("integration", "server-storage", "cmd-dolt"):
         args.append("--config=" + CONFIG[cell])
-    rows = subprocess.check_output(args, text=True)
-    (out / "configured.txt").write_text(rows)
-    configured(cell, rows.splitlines())
+    raw = subprocess.check_output(args, text=True)
+    (out / "configured.json").write_text(raw)
+    configured(cell, configured_rows(raw, set(labels)))
 
 
 def managed_names(shard):

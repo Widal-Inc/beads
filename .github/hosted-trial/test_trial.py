@@ -288,7 +288,7 @@ class Evidence(unittest.TestCase):
                 attrs = {k.arg: ast.literal_eval(k.value) for k in node.value.keywords
                          if k.arg in ("name", "tags", "shard_count")}
                 label = "//" + pkg + ":" + attrs["name"]
-                rows.append(f"{label}|{attrs.get('shard_count', -1)}|{','.join(attrs.get('tags', []))}")
+                rows.append((label, attrs.get("shard_count", -1), attrs.get("tags", [])))
         corpus = ast.literal_eval(re.search(r"(?ms)^_CORPUS = (\[.*?^\])",
                                            Path("tests/migration/BUILD.bazel").read_text())[1])
         catalog = json.loads(Path("scripts/migration-test/release-catalog.json").read_text())["versions"]
@@ -297,7 +297,7 @@ class Evidence(unittest.TestCase):
         for prefix, selected in (("migration:historical_upgrade", corpus),
                                  ("upgrade_smoke:upgrade_smoke", versions[-window:])):
             for version in selected:
-                rows.append(f"//tests/{prefix}_{version.replace('.', '_')}_test|1|pr-core-only")
+                rows.append((f"//tests/{prefix}_{version.replace('.', '_')}_test", 1, ["pr-core-only"]))
         for cell in PLAN:
             verify.configured(cell, rows)
 
@@ -381,11 +381,52 @@ class Evidence(unittest.TestCase):
             verify.xml_check(path, "pure", verify.PURE, 1, "go_test rule")
 
     def test_configured_union(self):
-        rows = [f"@@{label}|{n}|embedded" for k in verify.EMBEDDED for label, n in PLAN[k].items()]
+        rows = [(f"@@{label}", n, ["embedded"]) for k in verify.EMBEDDED for label, n in PLAN[k].items()]
         verify.configured("cmd", rows)
-        for bad in (rows[:-1], rows+rows, rows+["//pkg:new|3|embedded"]):
+        for bad in (rows[:-1], rows+rows, rows+[("//pkg:new", 3, ["embedded"])]):
             with self.assertRaises(ValueError):
                 verify.configured("cmd", bad)
+
+    def test_configured_query_scopes_all_discovered_tests(self):
+        # The plan is the expectation, never the source of the query universe.
+        # A newly added test must be analyzed and rejected as coverage drift.
+        expected = {label: n for part in verify.EMBEDDED for label, n in PLAN[part].items()}
+
+        def result(label, count, tags):
+            return {"target": {"type": "RULE", "rule": {"name": label, "ruleClass": "sh_test",
+                    "attribute": [{"name": "shard_count", "type": "INTEGER", "intValue": count},
+                                  {"name": "tags", "type": "STRING_LIST", "stringListValue": tags}]}}}
+
+        results = [result(label, count, ["embedded"]) for label, count in expected.items()]
+        results.append(result("//pkg:unrelated_test", -1, []))
+        labels = [row["target"]["rule"]["name"] for row in results]
+        raw = json.dumps({"results": results})
+        with tempfile.TemporaryDirectory(dir=self.logs) as tmp:
+            out = Path(tmp)
+            with mock.patch.object(verify.subprocess, "check_output",
+                                   side_effect=["\n".join(labels), raw]) as commands:
+                verify.check_graph("cmd", out)
+            query, cquery = [call.args[0] for call in commands.call_args_list]
+            self.assertEqual(query, ["bazel", "query", 'kind(".*_test rule", //...)', "--output=label"])
+            self.assertEqual(cquery[2], "config(set(" + " ".join(labels) + "), target)")
+            self.assertIn("--universe_scope=" + ",".join(labels), cquery)
+            self.assertIn("--output=jsonproto", cquery)
+            self.assertNotIn("//...", cquery)
+            self.assertEqual((out / "configured.json").read_text(), raw)
+
+            extra = result("//pkg:new_test", 3, ["embedded"])
+            with mock.patch.object(verify.subprocess, "check_output", side_effect=[
+                    "\n".join(labels + ["//pkg:new_test"]), json.dumps({"results": results + [extra]})]):
+                with self.assertRaisesRegex(ValueError, "configured graph drift"):
+                    verify.check_graph("cmd", out)
+
+        for bad in (results[:-1], results + [results[0]], results + [extra]):
+            with self.assertRaises(ValueError):
+                verify.configured_rows(json.dumps({"results": bad}), set(labels))
+        unresolved = copy.deepcopy(results)
+        unresolved[0]["target"]["rule"]["attribute"][1]["selectorList"] = {}
+        with self.assertRaises(ValueError):
+            verify.configured_rows(json.dumps({"results": unresolved}), set(labels))
 
     def test_package_commands(self):
         for cell in ("package-npm", "package-mcp"):
