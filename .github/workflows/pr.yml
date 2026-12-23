@@ -1588,7 +1588,7 @@ jobs:
       - name: Verify checkout and resources
         run: python3 -B .github/fork-ci/full.py preflight
       - name: Set up isolated Bazel
-        run: bash .github/hosted-trial/setup.sh
+        run: bash .github/hosted-trial/setup.sh --fork-full
       - name: Run and verify complete lane
         env:
           LANE: ${{ matrix.target }}

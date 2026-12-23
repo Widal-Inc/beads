@@ -10,14 +10,14 @@ REPO = "Widal-Inc/beads"
 REPO_ID = 1478909940
 PLAN = "12f36289c60c04516d92990a40c499b666d5f237f5d3deab64d69db72fb5c577"
 TRIAL = "e81ee9d54b18f03ee1dd63e37c741aadcc7f09bb8032535527bcc736c5f237b3"
-PR = "55abee106fae9653a7a02cc7f4a1f0d0ee7009c5a862ecdf910227d2d6ee4d80"
+PR = "63160e49d17ea4afc553caf1f0a9fc05e269098e6c2453a6796f541a109bab7c"
 # Pins in the protected verifier, independent of the PR and collector inputs.
 SOURCES = {
     ".github/hosted-trial/workflow.yml": TRIAL,
     ".github/hosted-trial/identity.py": "1104806b0e8db72d6b8397dd9ade9752b9c13df8e1b67b2e3bae0f73cfe83444",
     ".github/hosted-trial/run.py": "68adbf0574ab39b910aa9277ba48dc0e4eb7ddb0a56f0ef7a3587ec6815dc8af",
     ".github/hosted-trial/verify.py": "a2dc3527dc998a2ce02524d5f6084614623ed36206fd50f4e4cc32b99de3fcc6",
-    ".github/hosted-trial/setup.sh": "ffdb51e11aa60fbff3adaf36fc0feb20f11d1bed6c6afa60d80fa9584e4ed50a",
+    ".github/hosted-trial/setup.sh": "cd0d089cbb7ea68e6821d424c6dcd0767b100df62f4b95946076128008917905",
     ".github/workflows/pr.yml": PR,
     "tools/bazel/dolt.bzl": "a95329f5131a74db23143331ed310be744cbe03ab974a67d86414026f42a598d",
     "tools/bazel/test_env.sh": "8bb3e5f57e2d8816753a4e0e9f08be5d64e51b89bde61d0d799f3bf04e1dd3d0",

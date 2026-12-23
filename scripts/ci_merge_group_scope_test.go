@@ -1270,7 +1270,7 @@ func TestForkFullCoverageGate(t *testing.T) {
 		"persist-credentials": "false", "ref": "${{ github.sha }}", "fetch-depth": "2",
 	}) ||
 		job.Steps[1].Run != "python3 -B .github/fork-ci/full.py preflight" ||
-		job.Steps[2].Run != "bash .github/hosted-trial/setup.sh" ||
+		job.Steps[2].Run != "bash .github/hosted-trial/setup.sh --fork-full" ||
 		job.Steps[3].Run != `python3 -B .github/fork-ci/full.py execute "$LANE"` || job.Steps[3].Env["LANE"] != "${{ matrix.target }}" ||
 		job.Steps[4].Uses != "actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a" || job.Steps[4].With["if-no-files-found"] != "error" {
 		t.Fatal("fork qualification commands drifted")

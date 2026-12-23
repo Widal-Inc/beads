@@ -10,6 +10,7 @@ from unittest import mock
 import yaml
 
 import full
+import userns
 
 FLOW = yaml.safe_load(Path(".github/workflows/pr.yml").read_text())
 JOB = FLOW["jobs"]["fork-full"]
@@ -28,9 +29,67 @@ class ForkCoverage(unittest.TestCase):
         self.assertEqual(JOB["runs-on"], "ubuntu-24.04")
         self.assertEqual(JOB["steps"][0]["with"], {
             "persist-credentials": False, "ref": "${{ github.sha }}", "fetch-depth": 2})
+        self.assertEqual(JOB["steps"][2]["run"], "bash .github/hosted-trial/setup.sh --fork-full")
         self.assertIn("fork-full", FLOW["jobs"]["ci-gate"]["needs"])
         self.assertEqual(GATE["env"]["FORK_FULL"], "${{ needs.fork-full.result }}")
         self.assertTrue(all("if" not in step and "continue-on-error" not in step for step in JOB["steps"]))
+
+    def test_userns_grant_is_executable_scoped_and_fail_closed(self):
+        unshare = "/usr/bin/unshare"
+        sandbox = "/home/runner/.cache/bazel/_bazel_runner/install/0123456789abcdef/linux-sandbox"
+        for kind, executable in (("unshare", unshare), ("linux-sandbox", sandbox)):
+            with self.subTest(kind=kind):
+                policy = userns.profile(kind, executable)
+                self.assertIn(f'profile beads-fork-{kind} "{executable}" flags=(unconfined) {{', policy)
+                self.assertEqual(policy.count("userns,"), 1)
+        for kind, executable in (("unshare", "/usr/bin/*"), ("unshare", "/bin/bash"),
+                                 ("linux-sandbox", sandbox.replace("0123456789abcdef", "*")),
+                                 ("linux-sandbox", "/usr/bin/linux-sandbox"),
+                                 ("linux-sandbox", sandbox + '"'), ("bash", "/bin/bash")):
+            with self.assertRaises(ValueError):
+                userns.profile(kind, executable)
+
+        # No real sudo invocation or kernel change in this test. Simulate the
+        # worker's settings and inspect the exact command and policy input.
+        with mock.patch.dict(os.environ, userns.HOSTED_JOB), \
+             mock.patch.object(userns.os, "getuid", return_value=1000), \
+             mock.patch.object(userns, "RESTRICTION") as restriction, \
+             mock.patch.object(userns.subprocess, "run") as run:
+            binary = Path(unshare)
+            restriction.read_text.return_value = "1\n"
+            userns.grant("unshare", binary)
+            run.assert_called_once_with(["sudo", "-n", "/usr/sbin/apparmor_parser", "--add", "--skip-cache"],
+                                        input=userns.profile("unshare", unshare), text=True, check=True)
+            self.assertEqual(restriction.read_text.call_count, 2)
+            run.reset_mock()
+            restriction.read_text.return_value = "0\n"
+            userns.grant("unshare", binary)
+            run.assert_not_called()
+            restriction.read_text.return_value = "1\n"
+            for key in userns.HOSTED_JOB:
+                with mock.patch.dict(os.environ, {key: "invalid"}), self.assertRaises(ValueError):
+                    userns.grant("unshare", binary)
+            run.assert_not_called()
+            with mock.patch.object(userns.os, "getuid", return_value=0), self.assertRaises(ValueError):
+                userns.grant("unshare", binary)
+            run.assert_not_called()
+            run.side_effect = subprocess.CalledProcessError(1, "apparmor_parser")
+            with self.assertRaises(subprocess.CalledProcessError):
+                userns.grant("unshare", binary)
+            run.side_effect = None
+            restriction.read_text.side_effect = ["1\n", "0\n"]
+            with self.assertRaisesRegex(ValueError, "restriction changed"):
+                userns.grant("unshare", binary)
+
+    def test_setup_retains_both_isolation_probes(self):
+        setup = Path(".github/hosted-trial/setup.sh").read_text()
+        self.assertLess(setup.index("userns.py unshare /usr/bin/unshare"),
+                        setup.index("unshare --user --map-root-user --net -- bash"))
+        self.assertLess(setup.index('install_base="$(bazel info install_base)"'),
+                        setup.index('userns.py linux-sandbox "$install_base/linux-sandbox"'))
+        self.assertLess(setup.index('userns.py linux-sandbox "$install_base/linux-sandbox"'),
+                        setup.index('"$install_base/linux-sandbox" -N -- "$trial/probe"'))
+        self.assertIn("test --strategy=TestRunner=linux-sandbox --sandbox_default_allow_network=false", setup)
 
     def test_preflight_requires_event_merge_parents(self):
         # Clone via file:// so Git honors the depth, just as checkout does.

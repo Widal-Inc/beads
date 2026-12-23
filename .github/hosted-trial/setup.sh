@@ -1,6 +1,13 @@
 #!/usr/bin/env bash
-# Dedicated ephemeral runner only. No setup-bazel cache, sudo or home rc.
+# Dedicated ephemeral runner only. No setup-bazel cache or home rc.
+# Only fork-full may install executable-specific userns profiles.
 set -euo pipefail
+case "${1:-}" in
+    "") ;;
+    --fork-full) ;;
+    *) echo "unknown setup mode" >&2; exit 2 ;;
+esac
+[[ $# -le 1 ]]
 trial="$RUNNER_TEMP/hosted"
 mkdir -p "$trial/bin"
 cat > "$trial/probe" <<'EOF'
@@ -41,6 +48,10 @@ if (route.returncode != 2 or route.stdout
     raise SystemExit("could not confirm absence of an external route")
 EOF
 chmod +x "$trial/probe"
+if [[ "${1:-}" == --fork-full ]]; then
+    python3 -B .github/fork-ci/userns.py unshare /usr/bin/unshare
+    [[ "$(readlink -f "$(command -v unshare)")" == /usr/bin/unshare ]]
+fi
 unshare --user --map-root-user --net -- bash -ec 'ip link set lo up; exec "$1"' probe "$trial/probe"
 [[ "$(cat .bazelversion)" == 9.3.1 ]]
 curl -fsSL --retry 2 --max-time 100 https://releases.bazel.build/9.3.1/release/bazel-9.3.1-linux-x86_64 -o "$trial/bin/bazel"
@@ -62,4 +73,7 @@ EOF
 export PATH="$trial/bin:$PATH"
 echo "$trial/bin" >> "$GITHUB_PATH"
 install_base="$(bazel info install_base)"
+if [[ "${1:-}" == --fork-full ]]; then
+    python3 -B .github/fork-ci/userns.py linux-sandbox "$install_base/linux-sandbox"
+fi
 "$install_base/linux-sandbox" -N -- "$trial/probe"
