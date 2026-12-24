@@ -8,13 +8,13 @@ import re
 ROOT = Path(__file__).resolve().parents[2]
 REPO = "Widal-Inc/beads"
 REPO_ID = 1478909940
-PLAN = "12f36289c60c04516d92990a40c499b666d5f237f5d3deab64d69db72fb5c577"
-TRIAL = "e81ee9d54b18f03ee1dd63e37c741aadcc7f09bb8032535527bcc736c5f237b3"
+PLAN = "ee928e18d2fbb37c864b27c0752048283a5a18b3b4e7e209ce0115bafcaada7a"
+TRIAL = "98333b97ee4dd2597a09568cf18b320cd4a9fe83db09b5426671919431f7fc8f"
 PR = "c8cb695fa971276bbb32a18a64c2be2fed77ff0553fbc1c4c988539701f7f72e"
 # Pins in the protected verifier, independent of the PR and collector inputs.
 SOURCES = {
     ".github/hosted-trial/workflow.yml": TRIAL,
-    ".github/hosted-trial/identity.py": "1104806b0e8db72d6b8397dd9ade9752b9c13df8e1b67b2e3bae0f73cfe83444",
+    ".github/hosted-trial/identity.py": "225dec76c065c1e7ec45c1acf31bfa03bfbf2cc48de0f82d12e46934404b9f67",
     ".github/hosted-trial/run.py": "68adbf0574ab39b910aa9277ba48dc0e4eb7ddb0a56f0ef7a3587ec6815dc8af",
     ".github/hosted-trial/verify.py": "6a894c57d9b7d29f172d69a56889abc3d3e6db067ebda999515a9a272207756b",
     ".github/hosted-trial/setup.sh": "cd0d089cbb7ea68e6821d424c6dcd0767b100df62f4b95946076128008917905",
@@ -244,7 +244,7 @@ def check_cases(key, cases, manifests):
             manifests.setdefault(label, {})[int(shard)] = names
         if config == "pure":
             source = read(ROOT / ".github/workflows/bazel.yml",
-                          "ffa0f9c6d9a7b4dddc9283dd3a13f3c7583b7269c06f26bd7efb95dd638f817c", 524288)
+                          "93f2bfa8071502a1023bda174846aa58e4c7357755c555320e171b8d8cbcea80", 524288)
             pattern, = re.findall(r"^ +PURE_CMD_BD_TESTS: '([^']+)'", source, re.M)
             require(passed == cases.keys() and all(re.match(pattern, n) for n in passed)
                     and all(any(n.startswith("Test" + family) for n in passed)

@@ -124,7 +124,6 @@
     "//internal/templates/agents:agents_test": 1,
     "//internal/testutil/bazeltest:bazeltest_test": 1,
     "//internal/testutil/credentialcmd:credentialcmd_test": 1,
-    "//internal/testutil/fixtures:fixtures_test": 1,
     "//internal/testutil/integration:integration_test": 1,
     "//internal/testutil:testutil_test": 1,
     "//internal/timeparsing:timeparsing_test": 1,
@@ -199,7 +198,8 @@
   "server-storage": {
     "//internal/storage/dolt:dolt_server_conformance_test": 1,
     "//internal/storage/dolt:dolt_server_full_test": 16,
-    "//internal/storage/versioncontrolops:versioncontrolops_dolt_test": 1
+    "//internal/storage/versioncontrolops:versioncontrolops_dolt_test": 1,
+    "//internal/testutil/fixtures:fixtures_dolt_test": 1
   },
   "store": {
     "//internal/storage/embeddeddolt:embeddeddolt_batch_apply_nonrace_test": 1,

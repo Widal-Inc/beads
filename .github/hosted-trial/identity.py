@@ -13,7 +13,7 @@ REPO = "Widal-Inc/beads"
 WINDOWS = "windows-versioncontrolops"
 WORKFLOW = ".github/workflows/hosted-trial.yml"
 NATIVE_WORKFLOW = ".github/workflows/native-ci.yml"
-PLAN = "12f36289c60c04516d92990a40c499b666d5f237f5d3deab64d69db72fb5c577"
+PLAN = "ee928e18d2fbb37c864b27c0752048283a5a18b3b4e7e209ce0115bafcaada7a"
 
 
 def require(ok, message):

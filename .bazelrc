@@ -333,7 +333,8 @@ test:doltserver-cmd --norun_validations
 # norun_validations. So each member target's test action is unchanged in the
 # sense that matters for caching (aquery at the cutover: all 63 TestRunner
 # actions' remote action digests are byte-identical, the key RBE's cache
-# lookups use; 64 since versioncontrolops_dolt_test), though
+# lookups use; 64 since versioncontrolops_dolt_test, 65 since
+# fixtures_dolt_test), though
 # each action's local actionKey differs since these flags now reach the
 # target via its own env/args rather than the member's build configuration.
 # Cached results carry over both ways regardless.
@@ -356,6 +357,13 @@ test:dolt-int --local_test_jobs=4
 test:dolt-int --remote_download_regex=.*/test\.(log|xml)$
 test:dolt-int --norun_validations
 test:dolt-int --experimental_remote_cache_eviction_retries=0
+# The union's own one-wave budget (TestBazelDoltIntFitsTheJobsBudget): remote
+# exec's --jobs=64 plus //internal/testutil/fixtures:fixtures_dolt_test, so
+# every union test action still starts in the first wave. Not a member's line
+# (bazelDoltIntNonMemberLines in scripts/bazel_dolt_int_test.go): the members
+# run their tiers alone, inside remote exec's 64. --jobs is in no action key,
+# so the member targets' test actions are unchanged.
+test:dolt-int --jobs=65
 
 # Integration lane: the `go test` main.yml's former "Main Linux integration"
 # jobs ran on push (this lane replaced them, and nightly.yml's retired Full

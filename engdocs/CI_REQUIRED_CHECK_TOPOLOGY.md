@@ -897,7 +897,9 @@ and `--config=doltserver-cmd`, with one tag filter for both tiers. The final
 argv and environment Bazel assembles for all 63 `TestRunner` actions at the
 cutover (17 server-storage + 46 cmd-dolt; 64 since
 `//internal/storage/versioncontrolops:versioncontrolops_dolt_test` joined
-server-storage, which leaves the union no room under `--jobs=64`) are
+server-storage, which left the union no room under `--jobs=64`; 65 since
+`//internal/testutil/fixtures:fixtures_dolt_test` joined it, which is why the
+union carries its own `--jobs=65`) are
 unchanged under the union, so the remote
 action digest -- what RBE's cache keys on -- is unaffected and cached results
 should carry over (confirmed in practice by the first merge group's
@@ -1791,6 +1793,10 @@ lane runs `//internal/storage/dolt:dolt_server_full_test` (16 shards) and
 `:dolt_server_conformance_test` against hermetic dolt sql-servers. It also
 runs `//internal/storage/versioncontrolops:versioncontrolops_dolt_test`, that
 package's tests against a hermetic dolt sql-server, which no PR Risk job ran.
+It runs `//internal/testutil/fixtures:fixtures_dolt_test` too: the fixtures
+package's three Dolt tests need a server and skip in every other lane, so
+the integration lane would run them all skipped, so `fixtures_test` is
+tagged `manual` and built only as that target's input.
 It is like the dolt-server lane's targets, but that lane's union with the
 proxied tier (`dolt-race`) already fills its `--jobs`.
 

@@ -378,7 +378,9 @@ proxied-server cmd/bd tier ("Test (Proxied Dolt Cmd N/15)",
 server-Dolt storage tier ("Test (Server Dolt Conformance)", "Test (Server
 Dolt Full Suite N/16)", `//internal/storage/dolt:dolt_server_*_test`, plus
 the `versioncontrolops` tests on the `local` backend,
-`//internal/storage/versioncontrolops:versioncontrolops_dolt_test`), which
+`//internal/storage/versioncontrolops:versioncontrolops_dolt_test`, and the
+fixtures package's tests, `//internal/testutil/fixtures:fixtures_dolt_test`,
+which skip without a Dolt server and so run in no other lane), which
 builds with the integration tag like `--config=integration`. Each shard runs
 its CI job's shard script, so for `--config=doltserver-integration` Bazel
 shard k runs the tests of job k+1 (both split the manifest's 16-shard block
