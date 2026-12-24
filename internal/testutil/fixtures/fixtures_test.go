@@ -149,6 +149,14 @@ func TestLargeFromJSONL(t *testing.T) {
 	}
 }
 
+// The issue mix smallFixtureConfig must produce: 10% epics, 30% features and
+// the remaining 60% tasks of 400 issues.
+const (
+	smallFixtureEpics    = 40
+	smallFixtureFeatures = 120
+	smallFixtureTasks    = 240
+)
+
 // smallFixtureConfig is DefaultLargeConfig scaled down to a few hundred
 // issues, with the same shape (epics, features under epics, tasks under
 // features, cross-links, labels). The 10K and 20K datasets above take tens of
@@ -218,8 +226,11 @@ func checkSmallFixtures(t *testing.T, store *dolt.DoltStore, cfg DataConfig) {
 			tasks++
 		}
 	}
-	if epics == 0 || features == 0 || tasks == 0 {
-		t.Errorf("Missing issue types: epics=%d, features=%d, tasks=%d", epics, features, tasks)
+	// The mix is exact: the generator takes int(ratio * total) epics and
+	// features and the rest as tasks, so 400 issues are 40, 120 and 240.
+	if epics != smallFixtureEpics || features != smallFixtureFeatures || tasks != smallFixtureTasks {
+		t.Errorf("Expected %d epics, %d features and %d tasks, got epics=%d, features=%d, tasks=%d",
+			smallFixtureEpics, smallFixtureFeatures, smallFixtureTasks, epics, features, tasks)
 	}
 
 	deps, err := store.GetAllDependencyRecords(ctx)
@@ -249,8 +260,9 @@ func checkSmallFixtures(t *testing.T, store *dolt.DoltStore, cfg DataConfig) {
 	if err != nil {
 		t.Fatalf("Failed to read labels: %v", err)
 	}
-	if len(labels) == 0 {
-		t.Errorf("Expected labelled issues, got none")
+	// Every feature and task gets at least one label and epics get none.
+	if len(labels) != features+tasks {
+		t.Errorf("Expected %d labelled issues (the features and tasks), got %d", features+tasks, len(labels))
 	}
 	t.Logf("%d epics, %d features, %d tasks, %d parent-child and %d blocking dependencies, %d labelled issues",
 		epics, features, tasks, parentChild, blocks, len(labels))
