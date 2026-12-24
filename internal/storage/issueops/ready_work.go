@@ -259,7 +259,7 @@ func staleBlockedWispSetInTx(ctx context.Context, tx DBTX) (map[string]bool, err
 
 func queryReadyWispIssueIDPage(ctx context.Context, tx DBTX, filter types.IssueFilter, excludeDeferred bool, orderBy sqlbuild.ReadyWorkOrder, limit, offset int) ([]string, error) {
 	plan := sqlbuild.BuildLabelDrivenSearch(filter, WispsFilterTables)
-	whereClauses, args, err := BuildIssueFilterClauses("", plan.Filter, WispsFilterTables)
+	whereClauses, args, err := BuildIssueFilterClausesInTx(tx, "", plan.Filter, WispsFilterTables)
 	if err != nil {
 		return nil, err
 	}

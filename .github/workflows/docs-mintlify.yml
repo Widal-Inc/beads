@@ -23,9 +23,11 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # The downstream fork (1478909940) lacks the upstream Blacksmith pool.
+  # Keep its PR jobs on fixed GitHub-hosted labels, independent of repo variables.
   broken-links:
     name: Mintlify broken-links (baseline-aware)
-    runs-on: ${{ (github.event_name == 'merge_group' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.actor != 'dependabot[bot]')) && 'blacksmith-2vcpu-ubuntu-2404' || 'ubuntu-latest' }}
+    runs-on: ${{ (github.event_name == 'merge_group' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.actor != 'dependabot[bot]')) && (github.repository_id == '1478909940' && 'ubuntu-24.04' || 'blacksmith-2vcpu-ubuntu-2404') || 'ubuntu-latest' }}
     timeout-minutes: 10
     if: github.event.pull_request.draft == false
     steps:

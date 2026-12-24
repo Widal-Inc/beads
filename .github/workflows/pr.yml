@@ -58,6 +58,8 @@ env:
   BAZEL_CMD_DOLT_REQUIRED: "true"
 
 jobs:
+  # The downstream fork (1478909940) lacks the upstream Blacksmith pool.
+  # Keep its PR jobs on fixed GitHub-hosted labels, independent of repo variables.
 
   # What this event runs (.github/scripts/ci-scope.sh, the same job as
   # pr-risk.yml's): a pull request everything; a merge group the fast set
@@ -70,7 +72,7 @@ jobs:
   # out.
   scope:
     name: Scope
-    runs-on: ${{ (github.event_name == 'merge_group' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.actor != 'dependabot[bot]')) && 'blacksmith-2vcpu-ubuntu-2404' || 'ubuntu-latest' }}
+    runs-on: ${{ (github.event_name == 'merge_group' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.actor != 'dependabot[bot]')) && (github.repository_id == '1478909940' && 'ubuntu-24.04' || 'blacksmith-2vcpu-ubuntu-2404') || 'ubuntu-latest' }}
     timeout-minutes: 5
     permissions:
       contents: read
@@ -110,7 +112,7 @@ jobs:
     name: Fast checks (frozen migrations, .beads diff)
     needs: scope
     if: ${{ needs.scope.outputs.linux == 'true' }}
-    runs-on: ${{ (github.event_name == 'merge_group' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.actor != 'dependabot[bot]')) && 'blacksmith-2vcpu-ubuntu-2404' || 'ubuntu-latest' }}
+    runs-on: ${{ (github.event_name == 'merge_group' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.actor != 'dependabot[bot]')) && (github.repository_id == '1478909940' && 'ubuntu-24.04' || 'blacksmith-2vcpu-ubuntu-2404') || 'ubuntu-latest' }}
     timeout-minutes: 10
     outputs:
       migration-hygiene: ${{ steps.migration-hygiene.outcome }}
@@ -205,7 +207,7 @@ jobs:
     name: Test (Windows) cmd/bd liveness regression
     needs: scope
     if: ${{ needs.scope.outputs.platforms == 'true' }}
-    runs-on: ${{ 'blacksmith-4vcpu-windows-2025' }}
+    runs-on: ${{ github.repository_id == '1478909940' && 'windows-latest' || 'blacksmith-4vcpu-windows-2025' }}
     # F7b review fix (S6): raised from 15 to 20, matching open PR #7143's own
     # measurement on this exact job (retained runs take about 8m; one run's
     # own step timing showed 451s total with a 403s compile step) and
@@ -324,7 +326,7 @@ jobs:
     name: Test (Windows) small packages (doltversion, dbproxy server)
     needs: scope
     if: ${{ needs.scope.outputs.platforms == 'true' }}
-    runs-on: ${{ 'blacksmith-2vcpu-windows-2025' }}
+    runs-on: ${{ github.repository_id == '1478909940' && 'windows-latest' || 'blacksmith-2vcpu-windows-2025' }}
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v6
@@ -382,7 +384,7 @@ jobs:
     name: Worktree remove boundary (Windows)
     needs: scope
     if: ${{ needs.scope.outputs.platforms == 'true' }}
-    runs-on: ${{ 'blacksmith-4vcpu-windows-2025' }}
+    runs-on: ${{ github.repository_id == '1478909940' && 'windows-latest' || 'blacksmith-4vcpu-windows-2025' }}
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v6
@@ -446,7 +448,7 @@ jobs:
     name: Check doc flags freshness
     needs: scope
     if: ${{ needs.scope.outputs.linux == 'true' }}
-    runs-on: ${{ (github.event_name == 'merge_group' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.actor != 'dependabot[bot]')) && 'blacksmith-4vcpu-ubuntu-2404' || 'ubuntu-latest' }}
+    runs-on: ${{ (github.event_name == 'merge_group' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.actor != 'dependabot[bot]')) && (github.repository_id == '1478909940' && 'ubuntu-24.04' || 'blacksmith-4vcpu-ubuntu-2404') || 'ubuntu-latest' }}
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v6
@@ -507,7 +509,7 @@ jobs:
     name: Check doc freshness (${{ matrix.os }})
     needs: scope
     if: ${{ needs.scope.outputs.platforms == 'true' }}
-    runs-on: ${{ matrix.runner }}
+    runs-on: ${{ github.repository_id == '1478909940' && matrix.os || matrix.runner }}
     timeout-minutes: 10
     strategy:
       fail-fast: false
@@ -591,7 +593,7 @@ jobs:
     name: PR preflight process (${{ matrix.os }})
     needs: scope
     if: ${{ needs.scope.outputs.platforms == 'true' }}
-    runs-on: ${{ matrix.runner }}
+    runs-on: ${{ github.repository_id == '1478909940' && matrix.os || matrix.runner }}
     timeout-minutes: 20
     strategy:
       fail-fast: false
@@ -778,7 +780,7 @@ jobs:
     name: Advisory reports (examples build, complexity)
     needs: scope
     if: ${{ needs.scope.outputs.advisory == 'true' }}
-    runs-on: ${{ (github.event_name == 'merge_group' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.actor != 'dependabot[bot]')) && 'blacksmith-2vcpu-ubuntu-2404' || 'ubuntu-latest' }}
+    runs-on: ${{ (github.event_name == 'merge_group' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.actor != 'dependabot[bot]')) && (github.repository_id == '1478909940' && 'ubuntu-24.04' || 'blacksmith-2vcpu-ubuntu-2404') || 'ubuntu-latest' }}
     # Review N-2 (2026-10-03): step timeouts sum to 42 min; 60 (not 45) keeps
     # job setup/post overhead from turning a stacked near-timeout stall into a
     # job-level cancel, which would red this advisory check through "another
@@ -932,7 +934,7 @@ jobs:
     name: Windows Make shell (native, msys2, cygwin)
     needs: scope
     if: ${{ needs.scope.outputs.platforms == 'true' }}
-    runs-on: ${{ 'blacksmith-4vcpu-windows-2025' }}
+    runs-on: ${{ github.repository_id == '1478909940' && 'windows-latest' || 'blacksmith-4vcpu-windows-2025' }}
     # Above the step caps' sum (34) plus 5 minutes for the uncapped steps, so
     # a fallback that runs to its cap fails its own step and the later legs
     # still run (TestWindowsMakeShellNetworkFallbacksAreBoundedAndRetried).
@@ -1561,6 +1563,52 @@ jobs:
       # //cmd/bd:bd_test to main's push run too.
       dolt-tiers: ${{ needs.scope.outputs.dolt-tiers }}
 
+  # The Widal fork has no RBE farm. Run the omitted lanes on separate,
+  # read-only hosted workers, with the embedded tier split by target family.
+  # The normal Bazel call still runs and reports its local lanes.
+  fork-full:
+    name: Fork Linux / ${{ matrix.target }}
+    needs: scope
+    if: ${{ needs.scope.outputs.linux == 'true' && github.event_name == 'pull_request' && github.repository_id == '1478909940' && github.event.pull_request.head.repo.id == 1478909940 && github.event.pull_request.base.repo.id == 1478909940 }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 330
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [cmd, store, http, backend, integration, proxied, server-storage, cmd-dolt, doltserver]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          # Preflight verifies the event merge and both of its parents.
+          ref: ${{ github.sha }}
+          fetch-depth: 2
+      - name: Verify checkout and resources
+        run: python3 -B .github/fork-ci/full.py preflight
+      - name: Set up isolated Bazel
+        run: bash .github/hosted-trial/setup.sh --fork-full
+      - name: Run and verify complete lane
+        env:
+          LANE: ${{ matrix.target }}
+        run: python3 -B .github/fork-ci/full.py execute "$LANE"
+      - name: Preserve verified case inventory
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        with:
+          name: fork-cases-${{ matrix.target }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/fork-full/fork-cases.json
+          if-no-files-found: error
+          retention-days: 7
+      - name: Preserve failed test evidence
+        if: ${{ failure() }}
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        with:
+          name: fork-failure-${{ matrix.target }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/fork-full/failure
+          if-no-files-found: warn
+          retention-days: 7
+
   ci-gate:
     name: CI Gate / Required
     # F3: same-repo PRs and merge_group get the org's Blacksmith pool; forks,
@@ -1568,7 +1616,7 @@ jobs:
     # GitHub-saved cache. Must match the TestSameRepoBlacksmithRunners pin;
     # the gate's NAME must never change (ruleset requires exactly "CI Gate /
     # Required").
-    runs-on: ${{ (github.event_name == 'merge_group' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.actor != 'dependabot[bot]')) && 'blacksmith-2vcpu-ubuntu-2404' || 'ubuntu-latest' }}
+    runs-on: ${{ (github.event_name == 'merge_group' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.actor != 'dependabot[bot]')) && (github.repository_id == '1478909940' && 'ubuntu-24.04' || 'blacksmith-2vcpu-ubuntu-2404') || 'ubuntu-latest' }}
     # F3: now on Blacksmith for same-repo PRs; a hang used to burn only the
     # default 360 minutes of a free GitHub-hosted runner, now Blacksmith
     # minutes too.
@@ -1583,6 +1631,7 @@ jobs:
       - pr-preflight-platforms
       - windows-make-shell
       - bazel
+      - fork-full
     if: ${{ always() }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v6
@@ -1697,6 +1746,7 @@ jobs:
           # red on a missing or inconsistent mode) and BAZEL_REMOTE, and the
           # expected skips from bazel.yml's own rbe job decision and, for
           # the Dolt-tier lanes, from what the call reports it ran.
+          FORK_FULL: ${{ needs.fork-full.result }}
           BAZEL_CALL: ${{ needs.bazel.result }}
           BAZEL_RBE_MODE: ${{ needs.bazel.outputs.rbe-mode }}
           BAZEL_RBE_ENABLED: ${{ needs.bazel.outputs.rbe-enabled }}
@@ -1708,6 +1758,17 @@ jobs:
           # "true"; it is never in the static list above.
           if [[ "$BAZEL_CMD_DOLT_REQUIRED" == "true" ]]; then
             CI_GATE_REQUIRED="$CI_GATE_REQUIRED BAZEL_CMD_DOLT"
+          fi
+          # Only this fork's same-repository PR has a separate full hosted
+          # run. Require the actual matrix result and a consistent local
+          # Bazel call. The ordinary local jobs still gate individually.
+          if [[ "${GITHUB_REPOSITORY_ID:-}" == 1478909940 && "${GITHUB_EVENT_NAME:-}" == pull_request ]] &&
+             jq -e '.repository.id == 1478909940 and .pull_request.head.repo.id == 1478909940 and .pull_request.base.repo.id == 1478909940' "${GITHUB_EVENT_PATH:-/dev/null}" >/dev/null; then
+            CI_GATE_REQUIRED="${CI_GATE_REQUIRED/BAZEL_REMOTE/FORK_FULL}"
+            if [[ "$BAZEL_RBE_MODE/$BAZEL_RBE_ENABLED/$BAZEL_DOLT_TIERS/$SCOPE_DOLT_TIERS/$SCOPE_LINUX/$SCOPE_PLATFORMS/$SCOPE_ADVISORY/$BAZEL_CMD_DOLT_REQUIRED" != local/false/on/on/true/true/true/true ]]; then
+              FORK_FULL=invalid-fork-coverage
+            fi
+            export FORK_FULL
           fi
           export CI_GATE_REQUIRED
           # The scope: its result, and the jobs it turned off for this event
@@ -1736,16 +1797,17 @@ jobs:
           # required above. A push to main's run never starts the call
           # (skipped, which only its scope excuses). A fork repository's own
           # CI (owner id not gastownhall's 255961667, bazel.yml's FORK_REPO)
-          # is always mode local, so a re-run never turns it green: the
-          # message says so instead of asking for one.
+          # is always mode local. Only the downstream same-repository PR
+          # with verified full hosted coverage can use FORK_FULL above.
           BAZEL_REMOTE="$(bash .github/scripts/bazel-gate.sh remote)"
-          if [[ "$BAZEL_REMOTE" == not-run-remotely ]]; then
+          if [[ "$BAZEL_REMOTE" == not-run-remotely && " $CI_GATE_REQUIRED " == *" BAZEL_REMOTE "* ]]; then
             if [[ "${GITHUB_REPOSITORY_OWNER_ID:-}" != 255961667 ]]; then
               echo "::error::The Bazel lanes did not run remotely on rbe-west (mode '${BAZEL_RBE_MODE:-none}'): this is a fork repository's own CI ($GITHUB_REPOSITORY), which always runs them in mode local, so this gate stays red here and a re-run will not change that. Open the pull request against gastownhall/beads to run them on rbe-west."
             else
               echo "::error::The Bazel lanes did not run remotely on rbe-west (mode '${BAZEL_RBE_MODE:-none}'); they are this PR's only run of the Linux Go test tiers. In mode local on a PR without the CI secrets, rbe-fork was closed or refused this run: re-run all jobs later."
             fi
           fi
+          echo "Bazel remote-execution result: $BAZEL_REMOTE"
           export BAZEL_REMOTE
           export CI_GATE_SKIPPED_OK="$skipped_ok"
           bash .github/scripts/ci-gate.sh

@@ -1014,6 +1014,15 @@ func TestBazelRetiredLanesCannotBeNarrowed(t *testing.T) {
 			[]string{"$(rootpath :versioncontrolops_test)"},
 			map[string]string{"BEADS_TEST_DOLT_SERVER": "local", "BEADS_TEST_REQUIRE_DOLT_CONTAINER": "1"},
 		},
+		// No legacy job's either: the fixtures package's integration tests,
+		// which need a Dolt server and so skip in every other lane, on a
+		// required local dolt sql-server (only the small tests: the 10K and
+		// 20K ones take longer than the target's limit). The 18m Go timeout
+		// fires (with a goroutine dump) before Bazel's 1200s action limit.
+		"//internal/testutil/fixtures:fixtures_dolt_test": {
+			[]string{"$(rootpath :fixtures_test)", "-test.run=^TestSmall", "-test.timeout=18m"},
+			map[string]string{"BEADS_TEST_DOLT_SERVER": "local", "BEADS_TEST_GIT_IDENTITY": "1", "BEADS_TEST_REQUIRE_DOLT_CONTAINER": "1"},
+		},
 	}
 	laneTags := regexp.MustCompile(`"(embedded|dolt-server-proxied|dolt-server-integration)"`)
 	quoted := regexp.MustCompile(`"([^"]*)"`)

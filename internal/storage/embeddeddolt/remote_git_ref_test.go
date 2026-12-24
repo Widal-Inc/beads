@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/steveyegge/beads/internal/storage"
 	"github.com/steveyegge/beads/internal/storage/doltutil"
@@ -51,6 +52,27 @@ func newBareGitRemote(t *testing.T, name string) string {
 	runGit(t, seed, "commit", "--allow-empty", "-m", "init")
 	runGit(t, seed, "push", bare, "main")
 	return bare
+}
+
+// removeDirWhenQuiet removes dir at test cleanup, retrying for up to 30s,
+// before t.TempDir's own one-shot RemoveAll runs (cleanups run last in, first
+// out, so call it right after the t.TempDir that made dir). The clone's Dolt
+// git-remote-cache (.dolt/git-remote-cache/<hash>/repo.git) is written by git
+// processes that Dolt starts: fetches and the gc its Teardown runs. Run alone
+// on an idle host through the Bazel shard, TempDir's single RemoveAll twice
+// failed with "unlinkat .../repo.git[/objects]: directory not empty" after
+// every assertion had passed, so something was still writing when the test
+// returned; this test could not make it fail outside Bazel. Waiting for the
+// writer to finish leaves the assertions as they were. If the directory never
+// goes away, TempDir's RemoveAll still reports it.
+func removeDirWhenQuiet(t *testing.T, dir string) {
+	t.Helper()
+	t.Cleanup(func() {
+		deadline := time.Now().Add(30 * time.Second)
+		for os.RemoveAll(dir) != nil && time.Now().Before(deadline) {
+			time.Sleep(100 * time.Millisecond)
+		}
+	})
 }
 
 // lsRemoteRef returns the object a ref points at on the bare repository, or
@@ -133,6 +155,7 @@ func TestRemoteGitDataRefOnEngine(t *testing.T) {
 			}
 
 			cloneDir := t.TempDir()
+			removeDirWhenQuiet(t, cloneDir)
 			boot, bootCleanup, err := embeddeddolt.OpenSQL(ctx, cloneDir, "", "")
 			if err != nil {
 				t.Fatalf("OpenSQL for clone: %v", err)

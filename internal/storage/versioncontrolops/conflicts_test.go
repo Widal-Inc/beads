@@ -2,6 +2,7 @@ package versioncontrolops
 
 import (
 	"context"
+	"reflect"
 	"regexp"
 	"strings"
 	"testing"
@@ -129,6 +130,55 @@ func TestBuildConflictRowDeleteModify(t *testing.T) {
 	}
 }
 
+// Adding the index must preserve the entire pre-migration conflict row,
+// including metadata, field order, existence flags and its resolution key.
+func TestBuildConflictRowRootMetadataIndexPreservesPresentation(t *testing.T) {
+	cols := []string{
+		"base_id", "our_id", "their_id",
+		"base_metadata", "our_metadata", "their_metadata",
+		"our_diff_type", "their_diff_type",
+	}
+	for _, table := range []string{"issues", "wisps", "ISSUES", "Wisps"} {
+		for _, tc := range []struct {
+			name  string
+			roots []any
+		}{
+			{"differing", []any{"base", "ours", "theirs"}},
+			{"agreeing", []any{"base", "base", "base"}},
+			{"absent", []any{nil, nil, nil}},
+			{"deleted", []any{"base", "ours", nil}},
+		} {
+			t.Run(table+"/"+tc.name, func(t *testing.T) {
+				vals := []any{"bd-1", "bd-1", "bd-1"}
+				for _, root := range tc.roots {
+					metadata := `{}`
+					if root != nil {
+						metadata = `{"gc.root_bead_id":"` + root.(string) + `"}`
+					}
+					vals = append(vals, metadata)
+				}
+				vals = append(vals, "modified", "modified")
+				if tc.name == "deleted" {
+					vals[2], vals[5], vals[7] = nil, nil, "removed"
+				}
+				want := buildConflictRow(table, cols, vals)
+				indexedCols := append(append([]string{}, cols...),
+					"base_metadata_root_bead_id", "our_metadata_root_bead_id", "their_metadata_root_bead_id")
+				indexedVals := append(append([]any{}, vals...), tc.roots...)
+				got := buildConflictRow(table, indexedCols, indexedVals)
+				if !reflect.DeepEqual(got, want) {
+					t.Fatalf("index changed conflict presentation: got %+v, want %+v", got, want)
+				}
+			})
+		}
+	}
+	// A similarly named field in an unrelated table is still ordinary data.
+	row := buildConflictRow("config", []string{"our_metadata_root_bead_id"}, []any{"value"})
+	if len(row.Fields) != 1 || row.Key != "value" || !row.OurExists {
+		t.Fatalf("unrelated table field was hidden: %+v", row)
+	}
+}
+
 // A table with no registered key column still has to render, so `bd conflicts
 // show` works for dependencies/config rows the resolver could not settle.
 func TestConflictRowKeyFallbackForUnkeyedTable(t *testing.T) {
@@ -144,14 +194,14 @@ func TestConflictRowKeyFallbackForUnkeyedTable(t *testing.T) {
 	}
 }
 
-func TestTheirFieldsExcludesKeyAndMetadata(t *testing.T) {
+func TestTheirFieldsExcludesKeyMetadataAndGeneratedColumn(t *testing.T) {
 	raw := rawConflictRow{
-		cols: []string{"base_id", "our_id", "their_id", "our_status", "their_status", "their_diff_type", "their_cardinality"},
-		vals: []any{[]byte("bd-1"), []byte("bd-1"), []byte("bd-1"), []byte("open"), []byte("closed"), []byte("modified"), int64(1)},
+		cols: []string{"base_id", "our_id", "their_id", "our_status", "their_status", "their_diff_type", "their_cardinality", "their_metadata_root_bead_id"},
+		vals: []any{[]byte("bd-1"), []byte("bd-1"), []byte("bd-1"), []byte("open"), []byte("closed"), []byte("modified"), int64(1), []byte("root")},
 	}
-	names, vals := raw.theirFields("id")
+	names, vals := raw.theirFields("issues", "id")
 	if len(names) != 1 || names[0] != "status" {
-		t.Fatalf("theirFields = %v, want only [status] (key and metadata excluded)", names)
+		t.Fatalf("theirFields = %v, want only [status] (key, conflict metadata and generated column excluded)", names)
 	}
 	if s, ok := vals[0].([]byte); !ok || string(s) != "closed" {
 		t.Errorf("their status value = %v, want closed", vals[0])
@@ -218,8 +268,8 @@ func TestSupportsRowResolve(t *testing.T) {
 func TestResolveOneConflictRowZeroAffectedRows(t *testing.T) {
 	ctx := context.Background()
 	row := rawConflictRow{
-		cols: []string{"base_id", "our_id", "their_id", "base_status", "our_status", "their_status"},
-		vals: []any{"bd-1", "bd-1", "bd-1", "open", "open", "closed"},
+		cols: []string{"base_id", "our_id", "their_id", "base_status", "our_status", "their_status", "their_Metadata_Root_Bead_Id"},
+		vals: []any{"bd-1", "bd-1", "bd-1", "open", "open", "closed", "peer"},
 	}
 	const updateSQL = "UPDATE `issues` SET `status` = ? WHERE `id` = ?"
 	const existsSQL = "SELECT COUNT(*) FROM `issues` WHERE `id` = ?"
@@ -258,4 +308,30 @@ func TestResolveOneConflictRowZeroAffectedRows(t *testing.T) {
 			t.Fatalf("unmet expectations: %v", err)
 		}
 	})
+}
+
+func TestConflictMixedCaseRootMetadata(t *testing.T) {
+	row := rawConflictRow{
+		cols: []string{"base_metadata", "our_metadata", "their_metadata", "base_Metadata_Root_Bead_Id", "our_Metadata_Root_Bead_Id", "their_Metadata_Root_Bead_Id"},
+		vals: []any{"base", "ours", "peer", "base", "ours", "peer"},
+	}
+	for _, table := range []string{"issues", "Wisps", "config"} {
+		t.Run(table, func(t *testing.T) {
+			n := 3
+			fields := []string{"metadata"}
+			if table == "config" {
+				n = 6
+				fields = append(fields, "Metadata_Root_Bead_Id")
+			}
+			got := buildConflictRow(table, row.cols, row.vals)
+			want := buildConflictRow(table, row.cols[:n], row.vals[:n])
+			if !reflect.DeepEqual(got, want) || len(got.Fields) != len(fields) {
+				t.Fatalf("conflict presentation = %+v, want %+v", got, want)
+			}
+			names, vals := row.theirFields(table, "id")
+			if !reflect.DeepEqual(names, fields) || len(vals) != len(fields) {
+				t.Fatalf("their fields = %v %v, want %v", names, vals, fields)
+			}
+		})
+	}
 }

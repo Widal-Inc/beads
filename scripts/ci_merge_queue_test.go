@@ -133,7 +133,7 @@ func TestMergeQueueRequiredGatesRunOnMergeGroup(t *testing.T) {
 		}
 		event := regexp.MustCompile(`github\.event_name|github\.event\.|github\.base_ref|github\.head_ref`)
 		for jobName, job := range w.Jobs {
-			if event.MatchString(job.If) {
+			if event.MatchString(job.If) && !(name == "pr.yml" && jobName == "fork-full" && job.If == forkFullIf) {
 				t.Errorf("%s job %s if %q keys on the event; decide in a job (bazel.yml's rbe job) and read its outputs", name, jobName, job.If)
 			}
 			for _, step := range job.Steps {
@@ -191,6 +191,7 @@ func TestMergeQueueConcurrencyNeverCancelsQueueRuns(t *testing.T) {
 func TestMergeQueuePullRequestFieldsHandleMergeGroup(t *testing.T) {
 	// path suffix (workflow:YAML path) -> why null on merge_group is right.
 	nullOK := map[string]string{
+		"pr.yml:.jobs.fork-full.if":           "same-repository fork PR only; the event guard excludes merge groups",
 		"pr.yml:.concurrency.group":           "falls back to github.sha on push, github.ref otherwise (TestMergeQueueConcurrencyNeverCancelsQueueRuns, TestCIScopePushConcurrency)",
 		"pr-risk.yml:.concurrency.group":      "falls back to github.sha on push, github.ref otherwise",
 		"bazel.yml:.concurrency.group":        "falls back to github.sha on push, github.ref otherwise",

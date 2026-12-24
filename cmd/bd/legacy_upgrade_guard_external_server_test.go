@@ -13,11 +13,18 @@ import (
 	"time"
 )
 
+// bdSubprocessBudget bounds one bd subprocess a test starts against a Dolt
+// server. It is a hang detector, not a speed requirement: `bd init --server`
+// runs the whole schema migration chain, which the product gives no deadline
+// and which took 35s on fast hardware and 57-102s on a loaded 18-core host,
+// so a 60s budget failed tests whose behavior was correct.
+const bdSubprocessBudget = 5 * time.Minute
+
 // runExternalServerBD runs the bd binary under test in repoDir with env and
 // returns its combined output.
 func runExternalServerBD(t *testing.T, repoDir string, env []string, args ...string) (string, error) {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), bdSubprocessBudget)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, buildBDUnderTest(t), args...)
 	cmd.Dir = repoDir

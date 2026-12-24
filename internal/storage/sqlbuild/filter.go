@@ -173,8 +173,14 @@ func BuildIssueFilterClauses(query string, filter types.IssueFilter, tables Filt
 
 	if filter.ParentID != nil {
 		parentID := *filter.ParentID
-		whereClauses = append(whereClauses, fmt.Sprintf("(id IN (SELECT issue_id FROM %s WHERE type = 'parent-child' AND %s = ?) OR (id LIKE CONCAT(?, '.%%') AND id NOT IN (SELECT issue_id FROM %s WHERE type = 'parent-child')))", tables.Dependencies, DepTargetExpr, tables.Dependencies))
-		args = append(args, parentID, parentID)
+		var targets []string
+		for i, col := range descendantWalkTargetCols {
+			targets = append(targets, fmt.Sprintf("SELECT issue_id FROM %s WHERE type = 'parent-child' AND %s = ?%s",
+				tables.Dependencies, col, nullGuards("", descendantWalkTargetCols[:i])))
+			args = append(args, parentID)
+		}
+		whereClauses = append(whereClauses, fmt.Sprintf("(id IN (%s) OR (id LIKE CONCAT(?, '.%%') AND id NOT IN (SELECT issue_id FROM %s WHERE type = 'parent-child')))", strings.Join(targets, " UNION ALL "), tables.Dependencies))
+		args = append(args, parentID)
 	}
 	if filter.NoParent {
 		whereClauses = append(whereClauses, fmt.Sprintf("id NOT IN (SELECT issue_id FROM %s WHERE type = 'parent-child')", tables.Dependencies))
@@ -342,7 +348,7 @@ func BuildIssueFilterClauses(query string, filter types.IssueFilter, tables Filt
 	}
 
 	var err error
-	whereClauses, args, err = AppendMetadataClauses(whereClauses, args, filter.HasMetadataKey, filter.MetadataFields)
+	whereClauses, args, err = appendMetadataClauses(whereClauses, args, filter.HasMetadataKey, filter.MetadataFields, tables.RootMetadataIndex)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -353,6 +359,10 @@ func BuildIssueFilterClauses(query string, filter types.IssueFilter, tables Filt
 // AppendMetadataClauses appends JSON metadata predicates (has-key and exact
 // field matches, keys in sorted order) to an existing clause/arg list.
 func AppendMetadataClauses(where []string, args []any, hasKey string, fields map[string]string) ([]string, []any, error) {
+	return appendMetadataClauses(where, args, hasKey, fields, false)
+}
+
+func appendMetadataClauses(where []string, args []any, hasKey string, fields map[string]string, rootIndex bool) ([]string, []any, error) {
 	if hasKey != "" {
 		if err := storage.ValidateMetadataKey(hasKey); err != nil {
 			return nil, nil, err
@@ -369,6 +379,13 @@ func AppendMetadataClauses(where []string, args []any, hasKey string, fields map
 		for _, k := range keys {
 			if err := storage.ValidateMetadataKey(k); err != nil {
 				return nil, nil, err
+			}
+			// The bounded generated column is a candidate index only. Retaining
+			// the original comparison preserves long values, JSON types, collation
+			// and trailing-space semantics exactly; prefix collisions are filtered.
+			if k == "gc.root_bead_id" && rootIndex {
+				where = append(where, "metadata_root_bead_id = LEFT(?, 255)")
+				args = append(args, fields[k])
 			}
 			where = append(where, "JSON_UNQUOTE(JSON_EXTRACT(metadata, ?)) = ?")
 			args = append(args, storage.JSONMetadataPath(k), fields[k])

@@ -228,8 +228,12 @@ func assertPreinstalledMSYS2(t *testing.T, jobName string, step ciWorkflowStep) 
 // shared scripts.
 func TestWindowsMakeShellToolchainSaverMatchesPRJob(t *testing.T) {
 	pr, saver := windowsMakeShellJobs(t)
-	if saver.RunsOn != pr.RunsOn || saver.RunsOn != mainBlacksmithWindows4vcpuRunsOn {
-		t.Errorf("%s runs-on = %q, want the PR job's %q", windowsMakeShellSaverJob, saver.RunsOn, pr.RunsOn)
+	// The saver runs only upstream. Compare the labels there, since the PR
+	// selector also supports the downstream fork's hosted Windows runner.
+	upstream := map[string]string{"github.repository": "gastownhall/beads"}
+	if saver.RunsOn != mainBlacksmithWindows4vcpuRunsOn || pr.RunsOn != blacksmithWindows4vcpuRunsOn ||
+		mustEvalGHRunsOn(t, saver.RunsOn, upstream) != mustEvalGHRunsOn(t, pr.RunsOn, upstream) {
+		t.Errorf("%s runs-on = %q, PR job = %q, want matching upstream Windows runners", windowsMakeShellSaverJob, saver.RunsOn, pr.RunsOn)
 	}
 	if saver.TimeoutMinutes <= 0 {
 		t.Errorf("%s has no timeout-minutes", windowsMakeShellSaverJob)

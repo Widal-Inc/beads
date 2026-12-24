@@ -131,15 +131,30 @@ verify_binary_version() {
 
 normalize_export() {
     jq -S -s '
+        # A timestamp is compared as the instant it names, at the one-second
+        # resolution the current schema stores (a half second or more rounds
+        # up, as the stored DATETIME does). The historical exporters write
+        # local-offset stamps with nanoseconds ("...38.9+01:00"); the candidate
+        # writes UTC at whole seconds. Reading only the "Z" form here would
+        # compare the two as different strings and hide a real shift of the
+        # instant behind the format difference, so every RFC 3339 offset is
+        # converted. A value that is not a timestamp is left as it is.
         def stamp:
-            if type != "string" or (test("\\.[0-9]+Z$") | not) then .
+            if type != "string" then .
             else
-                . as $raw
-                | (
-                    (sub("\\.[0-9]+Z$"; "Z") | fromdateiso8601)
-                    + (if ($raw | test("\\.[5-9][0-9]*Z$")) then 1 else 0 end)
-                  )
-                | todateiso8601
+                (capture("^(?<base>[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2})(?<frac>\\.[0-9]+)?(?<zone>Z|[+-][0-9]{2}:[0-9]{2})$")? // null) as $m
+                | if $m == null then .
+                  else
+                    ($m.zone as $z
+                     | if $z == "Z" then 0
+                       else (($z[1:3] | tonumber) * 3600 + ($z[4:6] | tonumber) * 60)
+                            * (if $z[0:1] == "-" then -1 else 1 end)
+                       end) as $offset
+                    | ((($m.base + "Z") | fromdateiso8601)
+                       - $offset
+                       + (if (($m.frac // "") | test("^\\.[5-9]")) then 1 else 0 end))
+                    | todateiso8601
+                  end
             end;
         def normalize_times:
             reduce ["created_at", "updated_at", "started_at", "closed_at",

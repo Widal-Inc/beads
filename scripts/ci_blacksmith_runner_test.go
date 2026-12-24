@@ -32,20 +32,19 @@ import (
 // pr.yml's and pr-risk.yml's ci-gate jobs - a package-level const so every
 // test that needs it (TestSameRepoBlacksmithRunners, ...) reads the one
 // literal.
-const sameRepoBlacksmith2vcpu = "${{ (github.event_name == 'merge_group' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.actor != 'dependabot[bot]')) && 'blacksmith-2vcpu-ubuntu-2404' || 'ubuntu-latest' }}"
+const sameRepoBlacksmith2vcpu = "${{ (github.event_name == 'merge_group' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.actor != 'dependabot[bot]')) && (github.repository_id == '1478909940' && 'ubuntu-24.04' || 'blacksmith-2vcpu-ubuntu-2404') || 'ubuntu-latest' }}"
 
 // F7a: the same same-repo expression at 4 vCPU and 8 vCPU, for jobs sized
 // larger than the 2 vCPU default (check-doc-flags,
 // pr-risk.yml's test-nix at 4 vCPU). F7c's advisory workflows also use the 4 vCPU size.
-const sameRepoBlacksmith4vcpu = "${{ (github.event_name == 'merge_group' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.actor != 'dependabot[bot]')) && 'blacksmith-4vcpu-ubuntu-2404' || 'ubuntu-latest' }}"
+const sameRepoBlacksmith4vcpu = "${{ (github.event_name == 'merge_group' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.actor != 'dependabot[bot]')) && (github.repository_id == '1478909940' && 'ubuntu-24.04' || 'blacksmith-4vcpu-ubuntu-2404') || 'ubuntu-latest' }}"
 const sameRepoBlacksmith8vcpu = "${{ (github.event_name == 'merge_group' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.actor != 'dependabot[bot]')) && 'blacksmith-8vcpu-ubuntu-2404' || 'ubuntu-latest' }}"
 
-// Windows and macOS jobs run on Blacksmith for every event, forks and
+// Upstream Windows and macOS jobs run on Blacksmith for every event, forks and
 // Dependabot included (ga-96smfk.22): rbe-west has no Windows or macOS
 // workers, and Blacksmith serves fork PRs in this org (gascity's fork PRs
-// run on blacksmith-* labels). So their runs-on is the literal label,
-// wrapped in a trivial expression like main.yml's push-only Blacksmith jobs
-// (a bare self-hosted label trips actionlint). windows-2025 is GitHub's
+// run on blacksmith-* labels). The downstream fork selects hosted Windows
+// instead, even when its PR head is another fork. windows-2025 is GitHub's
 // windows-2025 image minus the full Visual Studio IDE, EdgeDriver and
 // WinAppDriver; VS Build Tools 2022 is present, but there is no Linux
 // Docker. Fork runs get no secrets and a read-only token, and each job runs
@@ -53,8 +52,8 @@ const sameRepoBlacksmith8vcpu = "${{ (github.event_name == 'merge_group' || (git
 // for who may run code there (a fork's own workflow file controls runs-on
 // anyway). TestBlacksmithJobsReadNoSecrets keeps every such job free of
 // secret reads.
-const blacksmithWindows2vcpuRunsOn = "${{ 'blacksmith-2vcpu-windows-2025' }}"
-const blacksmithWindows4vcpuRunsOn = "${{ 'blacksmith-4vcpu-windows-2025' }}"
+const blacksmithWindows2vcpuRunsOn = "${{ github.repository_id == '1478909940' && 'windows-latest' || 'blacksmith-2vcpu-windows-2025' }}"
+const blacksmithWindows4vcpuRunsOn = "${{ github.repository_id == '1478909940' && 'windows-latest' || 'blacksmith-4vcpu-windows-2025' }}"
 
 // bazel.yml's lanes pick their runner from the rbe job's decision alone
 // (TestBazelRBEJobDecidesOnce): Blacksmith in modes remote and cache,
@@ -128,8 +127,8 @@ const blacksmithWindowsLabel = "blacksmith-4vcpu-windows-2025"
 
 // platformsMatrixRunsOn: the mixed-OS matrix jobs (pr-preflight-platforms,
 // check-doc-freshness-platforms) name each leg's Blacksmith label in its
-// `include` entry's `runner` field.
-const platformsMatrixRunsOn = "${{ matrix.runner }}"
+// `include` entry's `runner` field. The downstream fork uses the hosted `os` label.
+const platformsMatrixRunsOn = "${{ github.repository_id == '1478909940' && matrix.os || matrix.runner }}"
 
 // platformsMatrixRunners: each mixed-OS matrix leg's `os` (which keeps the
 // check names stable) -> its Blacksmith label.
@@ -547,6 +546,38 @@ func TestSameRepoBlacksmithExpressionSemantics(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+// TestHostedForkRunners covers the downstream repository's own workflow runs.
+// A PR from that fork to upstream still uses upstream's policy.
+func TestHostedForkRunners(t *testing.T) {
+	ctx := map[string]string{
+		"github.repository_id":                          "1478909940",
+		"github.repository":                             "example/beads",
+		"github.event_name":                             "pull_request",
+		"github.event.pull_request.head.repo.full_name": "example/beads",
+		"github.actor":                                  "alice",
+	}
+	for _, expr := range []string{sameRepoBlacksmith2vcpu, sameRepoBlacksmith4vcpu} {
+		if got := mustEvalGHRunsOn(t, expr, ctx); got != "ubuntu-24.04" {
+			t.Errorf("%s selected %q, want ubuntu-24.04", expr, got)
+		}
+	}
+	for _, expr := range []string{blacksmithWindows2vcpuRunsOn, blacksmithWindows4vcpuRunsOn} {
+		if got := mustEvalGHRunsOn(t, expr, ctx); got != "windows-latest" {
+			t.Errorf("%s selected %q, want windows-latest", expr, got)
+		}
+	}
+	for os, runner := range platformsMatrixRunners {
+		ctx["matrix.os"], ctx["matrix.runner"] = os, runner
+		if got := mustEvalGHRunsOn(t, platformsMatrixRunsOn, ctx); got != os {
+			t.Errorf("matrix leg %s selected %q", os, got)
+		}
+	}
+	ctx["github.actor"] = "dependabot[bot]"
+	if got := mustEvalGHRunsOn(t, sameRepoBlacksmith2vcpu, ctx); got != "ubuntu-latest" {
+		t.Errorf("Dependabot selected %q, want ubuntu-latest", got)
 	}
 }
 

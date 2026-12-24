@@ -50,11 +50,11 @@ func expectOwnEdgesProbe(mock sqlmock.Sqlmock, depTable string, withEdges ...str
 		WillReturnRows(rows)
 }
 
-func expectBlockedStatePass(mock sqlmock.Sqlmock, table, alias string, mark, unmark driver.Result) {
+func expectBlockedStatePass(mock sqlmock.Sqlmock, table string, mark, unmark driver.Result) {
 	expectBatchExogeneityRead(mock, blockedSpecFor(table).depTable)
-	mock.ExpectExec(regexp.QuoteMeta("UPDATE " + table + " " + alias + " SET " + alias + ".is_blocked = 1")).
+	mock.ExpectExec(regexp.QuoteMeta("UPDATE " + table + " SET is_blocked = 1, updated_at = updated_at WHERE " + table + ".id IN")).
 		WillReturnResult(mark)
-	mock.ExpectExec(regexp.QuoteMeta("UPDATE " + table + " " + alias + " SET " + alias + ".is_blocked = 0")).
+	mock.ExpectExec(regexp.QuoteMeta("UPDATE " + table + " SET is_blocked = 0, updated_at = updated_at WHERE " + table + ".id IN")).
 		WillReturnResult(unmark)
 }
 
@@ -68,8 +68,8 @@ func blockedSpecFor(table string) blockedTableSpec {
 func TestRecomputeIsBlockedInTxWithResult(t *testing.T) {
 	t.Run("issue rows changed", func(t *testing.T) {
 		mock, db := newBlockedStateResultMock(t)
-		expectBlockedStatePass(mock, "issues", "i", sqlmock.NewResult(0, 1), sqlmock.NewResult(0, 0))
-		expectBlockedStatePass(mock, "issues", "i", sqlmock.NewResult(0, 0), sqlmock.NewResult(0, 0))
+		expectBlockedStatePass(mock, "issues", sqlmock.NewResult(0, 1), sqlmock.NewResult(0, 0))
+		expectBlockedStatePass(mock, "issues", sqlmock.NewResult(0, 0), sqlmock.NewResult(0, 0))
 
 		result, err := RecomputeIsBlockedInTxWithResult(context.Background(), db, []string{"issue-1"}, nil, NoRequestActor)
 		if err != nil {
@@ -82,8 +82,8 @@ func TestRecomputeIsBlockedInTxWithResult(t *testing.T) {
 
 	t.Run("wisp rows changed", func(t *testing.T) {
 		mock, db := newBlockedStateResultMock(t)
-		expectBlockedStatePass(mock, "wisps", "w", sqlmock.NewResult(0, 0), sqlmock.NewResult(0, 1))
-		expectBlockedStatePass(mock, "wisps", "w", sqlmock.NewResult(0, 0), sqlmock.NewResult(0, 0))
+		expectBlockedStatePass(mock, "wisps", sqlmock.NewResult(0, 0), sqlmock.NewResult(0, 1))
+		expectBlockedStatePass(mock, "wisps", sqlmock.NewResult(0, 0), sqlmock.NewResult(0, 0))
 
 		result, err := RecomputeIsBlockedInTxWithResult(context.Background(), db, nil, []string{"wisp-1"}, NoRequestActor)
 		if err != nil {
@@ -96,8 +96,8 @@ func TestRecomputeIsBlockedInTxWithResult(t *testing.T) {
 
 	t.Run("no rows changed", func(t *testing.T) {
 		mock, db := newBlockedStateResultMock(t)
-		expectBlockedStatePass(mock, "issues", "i", sqlmock.NewResult(0, 0), sqlmock.NewResult(0, 0))
-		expectBlockedStatePass(mock, "wisps", "w", sqlmock.NewResult(0, 0), sqlmock.NewResult(0, 0))
+		expectBlockedStatePass(mock, "issues", sqlmock.NewResult(0, 0), sqlmock.NewResult(0, 0))
+		expectBlockedStatePass(mock, "wisps", sqlmock.NewResult(0, 0), sqlmock.NewResult(0, 0))
 
 		result, err := RecomputeIsBlockedInTxWithResult(
 			context.Background(), db, []string{"issue-1"}, []string{"wisp-1"}, NoRequestActor,
@@ -118,12 +118,12 @@ func TestRunMarkUnmarkBatchedInTxPropagatesRowsAffectedErrors(t *testing.T) {
 			mock, db := newBlockedStateResultMock(t)
 			expectBatchExogeneityRead(mock, "dependencies")
 			if phase == "mark" {
-				mock.ExpectExec(regexp.QuoteMeta("UPDATE issues i SET i.is_blocked = 1")).
+				mock.ExpectExec(regexp.QuoteMeta("UPDATE issues SET is_blocked = 1, updated_at = updated_at WHERE issues.id IN")).
 					WillReturnResult(sqlmock.NewErrorResult(sentinel))
 			} else {
-				mock.ExpectExec(regexp.QuoteMeta("UPDATE issues i SET i.is_blocked = 1")).
+				mock.ExpectExec(regexp.QuoteMeta("UPDATE issues SET is_blocked = 1, updated_at = updated_at WHERE issues.id IN")).
 					WillReturnResult(sqlmock.NewResult(0, 0))
-				mock.ExpectExec(regexp.QuoteMeta("UPDATE issues i SET i.is_blocked = 0")).
+				mock.ExpectExec(regexp.QuoteMeta("UPDATE issues SET is_blocked = 0, updated_at = updated_at WHERE issues.id IN")).
 					WillReturnResult(sqlmock.NewErrorResult(sentinel))
 			}
 
@@ -150,18 +150,18 @@ func TestRecomputeIsBlockedSkipsUnionForIDsWithoutEdges(t *testing.T) {
 	// Pass 1: the union statements over the id with edges, then the plain
 	// unmark over the edgeless ids.
 	expectBatchExogeneityRead(mock, "dependencies")
-	mock.ExpectExec(regexp.QuoteMeta("UPDATE issues i SET i.is_blocked = 1")).
+	mock.ExpectExec(regexp.QuoteMeta("UPDATE issues SET is_blocked = 1, updated_at = updated_at WHERE issues.id IN")).
 		WillReturnResult(sqlmock.NewResult(0, 1))
-	mock.ExpectExec(regexp.QuoteMeta("UPDATE issues i SET i.is_blocked = 0")).
+	mock.ExpectExec(regexp.QuoteMeta("UPDATE issues SET is_blocked = 0, updated_at = updated_at WHERE issues.id IN")).
 		WillReturnResult(sqlmock.NewResult(0, 0))
-	mock.ExpectExec(regexp.QuoteMeta("UPDATE issues t SET t.is_blocked = 0, t.updated_at = t.updated_at")).
+	mock.ExpectExec(regexp.QuoteMeta("UPDATE issues SET is_blocked = 0, updated_at = updated_at WHERE id IN")).
 		WithArgs("issue-1", "issue-3").
 		WillReturnResult(sqlmock.NewResult(0, 1))
 	// Pass 2: only the id with edges.
 	expectBatchExogeneityRead(mock, "dependencies")
-	mock.ExpectExec(regexp.QuoteMeta("UPDATE issues i SET i.is_blocked = 1")).
+	mock.ExpectExec(regexp.QuoteMeta("UPDATE issues SET is_blocked = 1, updated_at = updated_at WHERE issues.id IN")).
 		WillReturnResult(sqlmock.NewResult(0, 0))
-	mock.ExpectExec(regexp.QuoteMeta("UPDATE issues i SET i.is_blocked = 0")).
+	mock.ExpectExec(regexp.QuoteMeta("UPDATE issues SET is_blocked = 0, updated_at = updated_at WHERE issues.id IN")).
 		WillReturnResult(sqlmock.NewResult(0, 0))
 
 	result, err := recomputeIsBlockedInTxWithResult(context.Background(), db, []string{"issue-1", "issue-2", "issue-3"}, nil, NoRequestActor, recomputeOptions{splitEdgeless: true})
@@ -182,7 +182,7 @@ func TestRecomputeIsBlockedSkipsUnionForIDsWithoutEdges(t *testing.T) {
 func TestRecomputeIsBlockedSettlesClosedRowWithoutUnion(t *testing.T) {
 	t.Run("row alone", func(t *testing.T) {
 		mock, db := newBlockedStateResultMock(t)
-		mock.ExpectExec(regexp.QuoteMeta("UPDATE wisps t SET t.is_blocked = 0, t.updated_at = t.updated_at")).
+		mock.ExpectExec(regexp.QuoteMeta("UPDATE wisps SET is_blocked = 0, updated_at = updated_at WHERE id IN")).
 			WithArgs("wisp-1").
 			WillReturnResult(sqlmock.NewResult(0, 0))
 
@@ -200,18 +200,18 @@ func TestRecomputeIsBlockedSettlesClosedRowWithoutUnion(t *testing.T) {
 		// Pass 1: the union statements over the dependents only, then the
 		// plain unmark over the closed row.
 		expectBatchExogeneityRead(mock, "dependencies")
-		mock.ExpectExec(regexp.QuoteMeta("UPDATE issues i SET i.is_blocked = 1")).
+		mock.ExpectExec(regexp.QuoteMeta("UPDATE issues SET is_blocked = 1, updated_at = updated_at WHERE issues.id IN")).
 			WillReturnResult(sqlmock.NewResult(0, 0))
-		mock.ExpectExec(regexp.QuoteMeta("UPDATE issues i SET i.is_blocked = 0")).
+		mock.ExpectExec(regexp.QuoteMeta("UPDATE issues SET is_blocked = 0, updated_at = updated_at WHERE issues.id IN")).
 			WillReturnResult(sqlmock.NewResult(0, 1))
-		mock.ExpectExec(regexp.QuoteMeta("UPDATE issues t SET t.is_blocked = 0, t.updated_at = t.updated_at")).
+		mock.ExpectExec(regexp.QuoteMeta("UPDATE issues SET is_blocked = 0, updated_at = updated_at WHERE id IN")).
 			WithArgs("issue-closed").
 			WillReturnResult(sqlmock.NewResult(0, 1))
 		// Pass 2: only the dependents.
 		expectBatchExogeneityRead(mock, "dependencies")
-		mock.ExpectExec(regexp.QuoteMeta("UPDATE issues i SET i.is_blocked = 1")).
+		mock.ExpectExec(regexp.QuoteMeta("UPDATE issues SET is_blocked = 1, updated_at = updated_at WHERE issues.id IN")).
 			WillReturnResult(sqlmock.NewResult(0, 0))
-		mock.ExpectExec(regexp.QuoteMeta("UPDATE issues i SET i.is_blocked = 0")).
+		mock.ExpectExec(regexp.QuoteMeta("UPDATE issues SET is_blocked = 0, updated_at = updated_at WHERE issues.id IN")).
 			WillReturnResult(sqlmock.NewResult(0, 0))
 
 		result, err := recomputeIsBlockedInTxWithResult(context.Background(), db,
@@ -228,7 +228,7 @@ func TestRecomputeIsBlockedSettlesClosedRowWithoutUnion(t *testing.T) {
 		// A settled wisp id says nothing about an issues row that shares the
 		// id: the issues row keeps the full recompute.
 		mock, db := newBlockedStateResultMock(t)
-		expectBlockedStatePass(mock, "issues", "i", sqlmock.NewResult(0, 0), sqlmock.NewResult(0, 0))
+		expectBlockedStatePass(mock, "issues", sqlmock.NewResult(0, 0), sqlmock.NewResult(0, 0))
 
 		if _, err := recomputeIsBlockedInTxWithResult(context.Background(), db,
 			[]string{"shared-1"}, nil, NoRequestActor, settledRowRecompute("shared-1", true)); err != nil {
@@ -244,7 +244,7 @@ func TestRecomputeSettledShortcutHonorsFastPathSwitch(t *testing.T) {
 	restore := DisableCreateFastPathsForTest()
 	defer restore()
 	mock, db := newBlockedStateResultMock(t)
-	expectBlockedStatePass(mock, "wisps", "w", sqlmock.NewResult(0, 0), sqlmock.NewResult(0, 0))
+	expectBlockedStatePass(mock, "wisps", sqlmock.NewResult(0, 0), sqlmock.NewResult(0, 0))
 
 	if _, err := recomputeIsBlockedInTxWithResult(context.Background(), db,
 		nil, []string{"wisp-1"}, NoRequestActor, settledRowRecompute("wisp-1", true)); err != nil {

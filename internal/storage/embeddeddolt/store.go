@@ -556,6 +556,8 @@ func (s *EmbeddedDoltStore) commitConn(ctx context.Context, commit bool, fn func
 		clearRecheckScope := issueops.ScopeBlockedRecheckTransaction(tx)
 		defer clearRecheckScope()
 
+		clearIndexes := issueops.ScopeMetadataIndexesTransaction(ctx, tx)
+		defer clearIndexes()
 		if fnErr := fn(tx); fnErr != nil {
 			return rollback(fnErr)
 		}

@@ -87,6 +87,14 @@ jobs:
           mkdir -p "$dir"
           gh api "repos/${GITHUB_REPOSITORY}/actions/artifacts/${artifact_id}/zip" > "${RUNNER_TEMP}/docs-patch.zip"
           # Extract only the expected name, and only as a regular file.
+          # Read the entry type from the archive's own directory first:
+          # whether unzip then writes a symlink out (Linux's does, macOS's
+          # refuses) must not decide whether the entry is refused.
+          listing="$(unzip -Z "${RUNNER_TEMP}/docs-patch.zip" cli-docs-freshness.patch 2>/dev/null || true)"
+          if printf '%s\n' "$listing" | grep -q '^l'; then
+            echo "::error::artifact entry cli-docs-freshness.patch is not a regular file"
+            exit 1
+          fi
           unzip -o "${RUNNER_TEMP}/docs-patch.zip" cli-docs-freshness.patch -d "$dir" || true
           ls -la "$dir"
           f="$dir/cli-docs-freshness.patch"

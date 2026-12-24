@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"github.com/steveyegge/beads/internal/storage/dberrors"
+	"github.com/steveyegge/beads/internal/storage/issueops"
 	"golang.org/x/term"
 )
 
@@ -877,6 +878,10 @@ func AllMigrationsSQL() string {
 		fmt.Fprintf(&b, "\nINSERT IGNORE INTO %s (version, content_hash) VALUES (%d, '%s');\n",
 			mainSource.cursorTable, f.version, hex.EncodeToString(sum[:]))
 	}
+	// The release backport does not advance either numbered cursor.
+	b.WriteString(cliRootMetadataIssues)
+	fmt.Fprintf(&b, "\nREPLACE INTO metadata (`key`, value) SELECT '%s', '1' WHERE (%s);\n",
+		rootMetadataMigrationKey("issues"), issueops.RootMetadataIndexShapeSQL("issues"))
 	return b.String()
 }
 
@@ -1198,6 +1203,21 @@ func migrateUpAfterReconcile(ctx context.Context, db DBConn, seedChanged bool) (
 	if err := refuseDirtyIsBlockedRepairInputs(ctx, db, mainVersionBefore, dirtyBefore); err != nil {
 		return finished, err
 	}
+	rootPending, err := pendingRootMetadataMigrations(ctx, db)
+	if err != nil {
+		return finished, err
+	}
+	for _, table := range rootPending {
+		for _, name := range []string{table, rootMetadataMarkerTable(table)} {
+			if _, dirty := dirtyBefore[name]; dirty {
+				touchedDirtyTables = append(touchedDirtyTables, name)
+			}
+		}
+	}
+	if len(touchedDirtyTables) > 0 {
+		sort.Strings(touchedDirtyTables)
+		return finished, &DirtyTablesError{Tables: touchedDirtyTables}
+	}
 	dirtyBeforeSignatures, err := dirtyTableSignatures(ctx, db, dirtyBefore)
 	if err != nil {
 		return finished, fmt.Errorf("reading pre-migration dirty table diffs: %w", err)
@@ -1295,6 +1315,15 @@ func migrateUpAfterReconcile(ctx context.Context, db DBConn, seedChanged bool) (
 	if err != nil {
 		return applied, fmt.Errorf("ignored migrations: %w", err)
 	}
+	rootApplied, err := migrateRootMetadataIndexes(ctx, db, rootPending)
+	// Signal a pool rebuild for an extension-only change, without inflating
+	// the main migration count or the single owed-repair result on a new clone.
+	if applied == 0 && rootApplied > 0 {
+		applied = 1
+	}
+	if err != nil {
+		return applied, err
+	}
 	if err := unstageIgnoredTables(ctx, db); err != nil {
 		return applied, fmt.Errorf("unstaging ignored migration tables: %w", err)
 	}
@@ -1365,7 +1394,12 @@ func migrationWorkNeeded(ctx context.Context, db DBConn) (bool, error) {
 	// gastownhall/beads#7037: an owed is_blocked repair committed at HEAD
 	// (pulled from a peer, or left on this branch by an interrupted pass)
 	// still needs the ignored 0032 pass at current cursors.
-	return isBlockedRepairOwedAtHead(ctx, db)
+	repair, err := isBlockedRepairOwedAtHead(ctx, db)
+	if err != nil || repair {
+		return repair, err
+	}
+	pending, err := pendingRootMetadataMigrations(ctx, db)
+	return len(pending) > 0, err
 }
 
 func committableDirtyTables(ctx context.Context, db DBConn) (map[string]dirtyTableState, error) {
@@ -1886,6 +1920,21 @@ func (m migrationSource) readCursor(ctx context.Context, db DBConn) (int, []sche
 	if limited && floor < current {
 		current = floor
 	}
+	// Replaying a missing wisp_dependencies does not remove the old
+	// cursor rows. Once 0001 recreates the table, its name alone would
+	// corroborate even a cursor of 32 after a crash in 0003. Require the
+	// key installed by 0005. The table sentinel above already proved the
+	// table exists at a nonzero floor. Use a single table-local SHOW,
+	// never a cross-database INFORMATION_SCHEMA scan on the open path.
+	if m.cursorTable == ignoredSource.cursorTable && current >= 5 {
+		ok, err := showColumnExists(ctx, db, wispDepTable, "id")
+		if err != nil {
+			return 0, nil, err
+		}
+		if !ok {
+			return 0, nil, fmt.Errorf("ignored cursor %d claims migration 0005 but wisp_dependencies.id is missing: %w", current, errIncompleteWispSplit)
+		}
+	}
 	return current, lost, nil
 }
 
@@ -1973,7 +2022,7 @@ var sentinelTableExists = showTableExists
 // push the TABLES predicate down any more than the COLUMNS one: the probe walks
 // the catalog of every database on the server. On a sql-server hosting 28
 // databases the INFORMATION_SCHEMA read costs 25-30 ms against 0.6 ms for the
-// listing (dolt 2.1.8), and the open path asks a dozen times per bd write.
+// listing (dolt 2.1.8), and the open path asks several times per bd write.
 //
 // It reads the unfiltered listing and compares names case-insensitively, which
 // is what the INFORMATION_SCHEMA count it replaced answers: Dolt resolves and
@@ -1988,15 +2037,38 @@ var sentinelTableExists = showTableExists
 // must succeed on any session (be-bv7x), gates it with tableInCurrentDatabase.
 // table is a migration-series constant, never user input.
 func showTableExists(ctx context.Context, db DBConn, table string) (bool, error) {
+	listing := tableListingFrom(ctx)
+	if listing == nil || listing.names == nil {
+		names, err := listTables(ctx, db)
+		if err != nil {
+			return false, fmt.Errorf("checking table %s: %w", table, err)
+		}
+		if listing == nil {
+			return names.has(table), nil
+		}
+		listing.names = names
+	}
+	return listing.has(table), nil
+}
+
+// Keep the original EqualFold semantics. Lowercasing would, for example,
+// treat a dotted capital I as an ASCII i in a cursor or sentinel name.
+type tableNames []string
+
+func (names tableNames) has(table string) bool {
+	return slices.ContainsFunc(names, func(name string) bool { return strings.EqualFold(name, table) })
+}
+
+func listTables(ctx context.Context, db DBConn) (tableNames, error) {
 	rows, err := db.QueryContext(ctx, "SHOW TABLES")
 	if err != nil {
-		return false, fmt.Errorf("checking table %s: %w", table, err)
+		return nil, err
 	}
 	defer func() { _ = rows.Close() }()
 
 	cols, err := rows.Columns()
 	if err != nil {
-		return false, fmt.Errorf("checking table %s: %w", table, err)
+		return nil, err
 	}
 	// SHOW TABLES returns Tables_in_<db> (plus Table_type on SHOW FULL TABLES
 	// and on some servers); the first column is the table name.
@@ -2005,18 +2077,72 @@ func showTableExists(ctx context.Context, db DBConn, table string) (bool, error)
 	for i := range cells {
 		dest[i] = &cells[i]
 	}
+	names := make(tableNames, 0)
 	for rows.Next() {
 		if err := rows.Scan(dest...); err != nil {
-			return false, fmt.Errorf("checking table %s: %w", table, err)
+			return nil, err
 		}
-		if len(cells) > 0 && strings.EqualFold(string(cells[0]), table) {
-			return true, nil
+		if len(cells) > 0 {
+			names = append(names, string(cells[0]))
 		}
 	}
 	if err := rows.Err(); err != nil {
-		return false, fmt.Errorf("checking table %s: %w", table, err)
+		return nil, err
 	}
-	return false, nil
+	return names, nil
+}
+
+// tableListing holds one SHOW TABLES answer for a pass that writes nothing, so
+// its probes share a single listing. A nil names means none has been read yet.
+type tableListing struct {
+	names tableNames
+	asked map[string]bool
+}
+
+// has answers from the listing and records the answer for tableListingUnchanged.
+func (l *tableListing) has(table string) bool {
+	present := l.names.has(table)
+	if l.asked == nil {
+		l.asked = make(map[string]bool)
+	}
+	l.asked[table] = present
+	return present
+}
+
+type tableListingContextKey struct{}
+
+// withTableListing makes every table probe on the returned context answer from
+// one listing, read by whichever probe runs first. The caller must not write
+// through that context, and the session must already be on the database it is
+// asking about.
+func withTableListing(ctx context.Context) context.Context {
+	return context.WithValue(ctx, tableListingContextKey{}, &tableListing{})
+}
+
+func tableListingFrom(ctx context.Context) *tableListing {
+	listing, _ := ctx.Value(tableListingContextKey{}).(*tableListing)
+	return listing
+}
+
+// tableListingUnchanged reads the tables again and reports whether every table
+// the context's listing was asked about still has the answer it gave. A table
+// nobody asked about does not count, so unrelated tables coming and going on a
+// shared database leave the answer alone. No listing read yet is not a yes.
+func tableListingUnchanged(ctx context.Context, db DBConn) (bool, error) {
+	listing := tableListingFrom(ctx)
+	if listing == nil || listing.names == nil {
+		return false, nil
+	}
+	names, err := listTables(ctx, db)
+	if err != nil {
+		return false, fmt.Errorf("re-reading the table listing: %w", err)
+	}
+	for name, present := range listing.asked {
+		if names.has(name) != present {
+			return false, nil
+		}
+	}
+	return true, nil
 }
 
 // tableInCurrentDatabase is showTableExists for a session that may have no
@@ -2033,6 +2159,10 @@ func showTableExists(ctx context.Context, db DBConn, table string) (bool, error)
 // only when every connection in the pool is on the same database (a DSN that
 // names it).
 func tableInCurrentDatabase(ctx context.Context, db DBConn, table string) (bool, error) {
+	// A listing already read proves the session has a usable database.
+	if listing := tableListingFrom(ctx); listing != nil && listing.names != nil {
+		return listing.has(table), nil
+	}
 	var usable int
 	if err := db.QueryRowContext(ctx,
 		"SELECT COUNT(*) FROM information_schema.schemata WHERE schema_name = DATABASE()",

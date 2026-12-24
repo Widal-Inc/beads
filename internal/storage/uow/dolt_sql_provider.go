@@ -407,11 +407,12 @@ func (p *doltSQLProvider) BeginTx(ctx context.Context) (Tx, error) {
 	// are never gated by the activation switch — only by the shape — since
 	// EventsJournalCursor has no enabled/disabled concept of its own.
 	return &doltServerTx{
-		conn:              conn,
-		clearJournalScope: issueops.ScopeEventsJournalTransaction(conn, p.eventsJournalEnabled.Load()),
-		clearJournalShape: issueops.ScopeEventsJournalShape(conn, p.journalShape.Load()),
-		clearVersionScope: issueops.ScopeVersionedHistoryTransaction(conn, versioned),
-		clearRecheckScope: issueops.ScopeBlockedRecheckTransaction(conn),
+		conn:                 conn,
+		clearJournalScope:    issueops.ScopeEventsJournalTransaction(conn, p.eventsJournalEnabled.Load()),
+		clearJournalShape:    issueops.ScopeEventsJournalShape(conn, p.journalShape.Load()),
+		clearVersionScope:    issueops.ScopeVersionedHistoryTransaction(conn, versioned),
+		clearRecheckScope:    issueops.ScopeBlockedRecheckTransaction(conn),
+		clearMetadataIndexes: issueops.ScopeMetadataIndexesTransaction(ctx, conn),
 	}, nil
 }
 

@@ -11,7 +11,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/steveyegge/beads/internal/testutil"
 )
@@ -167,7 +166,7 @@ func runBDInWorkspace(t *testing.T, bd, repoDir string, args, extraEnv []string,
 	if dbPath != "" {
 		args = append([]string{"--db", dbPath}, args...)
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), bdSubprocessBudget)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, bd, args...)
 	cmd.Dir = repoDir

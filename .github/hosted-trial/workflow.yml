@@ -1,0 +1,292 @@
+# Inert source. See README.md before installing a byte-identical copy.
+name: Observational hosted trial
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+    branches: [release/her-710-4c21dde]
+
+permissions:
+  contents: read
+
+env:
+  OPT_IN: ${{ vars.HOSTED_TRIAL_PR_BASE_HEAD }}
+  BD_DISABLE_METRICS: '1'
+  BD_DISABLE_EVENT_FLUSH: '1'
+  PYTHONDONTWRITEBYTECODE: '1'
+
+jobs:
+  preflight:
+    if: >-
+      github.event_name == 'pull_request' &&
+      github.repository == 'Widal-Inc/beads' && github.repository_id == '1478909940' &&
+      github.event.repository.private == false &&
+      github.event.pull_request.base.repo.id == 1478909940 &&
+      github.event.pull_request.head.repo.id == 1478909940 &&
+      github.event.pull_request.base.repo.full_name == 'Widal-Inc/beads' &&
+      github.event.pull_request.head.repo.full_name == 'Widal-Inc/beads' &&
+      github.event.pull_request.number != 9 && !github.event.pull_request.draft &&
+      github.event.sender.type == 'User' && github.event.pull_request.user.type == 'User' &&
+      github.actor != 'dependabot[bot]' &&
+      vars.HOSTED_TRIAL_PR_BASE_HEAD == format('{0}:{1}:{2}', github.event.number,
+      github.event.pull_request.base.sha, github.event.pull_request.head.sha)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    outputs:
+      pin: ${{ steps.identity.outputs.pin }}
+    steps:
+      - &checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 2
+          persist-credentials: false
+      - &identity
+        id: identity
+        run: python3 .github/hosted-trial/identity.py
+      - &probe
+        id: probe
+        timeout-minutes: 10
+        run: bash .github/hosted-trial/setup.sh
+
+  test:
+    needs: preflight
+    if: &ready needs.preflight.result == 'success' && needs.preflight.outputs.pin != ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 240
+    env: &binding
+      PREFLIGHT_PIN: ${{ needs.preflight.outputs.pin }}
+    outputs: &outputs
+      receipt: ${{ steps.seal.outputs.receipt }}
+    steps: &trial
+      - *checkout
+      - *identity
+      - *probe
+      - if: contains(fromJSON('["test","pure","package-mcp","package-npm"]'), github.job)
+        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e
+        with:
+          go-version-file: go.mod
+          cache: false
+          token: ''
+      - if: github.job == 'package-npm' || github.job == 'pure'
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
+        with:
+          node-version: '24'
+          package-manager-cache: false
+          token: ''
+      - if: github.job == 'package-mcp'
+        uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97
+        with:
+          python-version: '3.14.10'
+          token: ''
+      - id: trial
+        timeout-minutes: ${{ contains(fromJSON('["cmd","store","http","backend","proxied"]'), github.job) && 290 || startsWith(github.job, 'package-') && 70 || 195 }}
+        run: python3 .github/hosted-trial/run.py
+      - id: package
+        if: github.job == 'test'
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: hosted-trial-bd-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/hosted/bd-artifacts/
+          retention-days: 1
+          if-no-files-found: error
+      - id: seal
+        env:
+          PROBE: ${{ steps.probe.outcome }}
+          EXECUTION: ${{ steps.trial.outcome }}
+          PACKAGE: ${{ steps.package.outcome }}
+          RECEIPT: ${{ steps.trial.outputs.receipt }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$PROBE" == success && "$EXECUTION" == success ]]
+          [[ "$GITHUB_JOB" != test || "$PACKAGE" == success ]]
+          [[ "$RECEIPT" =~ ^[0-9a-f]{64}$ ]]
+          echo "receipt=$RECEIPT" >> "$GITHUB_OUTPUT"
+
+  integration:
+    needs: preflight
+    if: *ready
+    runs-on: ubuntu-24.04
+    timeout-minutes: 240
+    env: *binding
+    outputs: *outputs
+    steps: *trial
+
+  doltserver:
+    needs: preflight
+    if: *ready
+    runs-on: ubuntu-24.04
+    timeout-minutes: 240
+    env: *binding
+    outputs: *outputs
+    steps: *trial
+
+  cmd:
+    needs: preflight
+    if: *ready
+    runs-on: ubuntu-24.04
+    timeout-minutes: 330
+    env: *binding
+    outputs: *outputs
+    steps: *trial
+
+  store:
+    needs: preflight
+    if: *ready
+    runs-on: ubuntu-24.04
+    timeout-minutes: 330
+    env: *binding
+    outputs: *outputs
+    steps: *trial
+
+  http:
+    needs: preflight
+    if: *ready
+    runs-on: ubuntu-24.04
+    timeout-minutes: 330
+    env: *binding
+    outputs: *outputs
+    steps: *trial
+
+  backend:
+    needs: preflight
+    if: *ready
+    runs-on: ubuntu-24.04
+    timeout-minutes: 330
+    env: *binding
+    outputs: *outputs
+    steps: *trial
+
+  proxied:
+    needs: preflight
+    if: *ready
+    runs-on: ubuntu-24.04
+    timeout-minutes: 330
+    env: *binding
+    outputs: *outputs
+    steps: *trial
+
+  server-storage:
+    needs: preflight
+    if: *ready
+    runs-on: ubuntu-24.04
+    timeout-minutes: 240
+    env: *binding
+    outputs: *outputs
+    steps: *trial
+
+  cmd-dolt:
+    needs: preflight
+    if: *ready
+    runs-on: ubuntu-24.04
+    timeout-minutes: 240
+    env: *binding
+    outputs: *outputs
+    steps: *trial
+
+  pure:
+    needs: preflight
+    if: *ready
+    runs-on: ubuntu-24.04
+    timeout-minutes: 240
+    env: *binding
+    outputs: *outputs
+    steps: *trial
+
+  release-cross:
+    needs: preflight
+    if: *ready
+    runs-on: ubuntu-24.04
+    timeout-minutes: 240
+    env: *binding
+    outputs: *outputs
+    steps: *trial
+
+  package-mcp:
+    needs: preflight
+    if: *ready
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env: *binding
+    outputs: *outputs
+    steps: *trial
+
+  package-npm:
+    needs: preflight
+    if: *ready
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env: *binding
+    outputs: *outputs
+    steps: *trial
+
+  windows-versioncontrolops:
+    needs: preflight
+    if: *ready
+    runs-on: windows-latest
+    timeout-minutes: 30
+    env: *binding
+    outputs: *outputs
+    steps:
+      - *checkout
+      - id: identity
+        run: python .github/hosted-trial/identity.py
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e
+        with:
+          go-version-file: go.mod
+          cache: false
+          token: ''
+      - id: seal
+        timeout-minutes: 20
+        env:
+          CGO_ENABLED: '0'
+        run: python .github/hosted-trial/run.py
+
+  observe:
+    # No checkout, download, token or PR code in this job. This is still
+    # PR-defined logic, never an authority for a required check.
+    permissions: {}
+    if: >-
+      always() &&
+      github.event_name == 'pull_request' &&
+      github.repository == 'Widal-Inc/beads' && github.repository_id == '1478909940' &&
+      github.event.repository.private == false &&
+      github.event.pull_request.base.repo.id == 1478909940 &&
+      github.event.pull_request.head.repo.id == 1478909940 &&
+      github.event.pull_request.base.repo.full_name == 'Widal-Inc/beads' &&
+      github.event.pull_request.head.repo.full_name == 'Widal-Inc/beads' &&
+      github.event.pull_request.number != 9 && !github.event.pull_request.draft &&
+      github.event.sender.type == 'User' && github.event.pull_request.user.type == 'User' &&
+      github.actor != 'dependabot[bot]' &&
+      vars.HOSTED_TRIAL_PR_BASE_HEAD == format('{0}:{1}:{2}', github.event.number,
+      github.event.pull_request.base.sha, github.event.pull_request.head.sha)
+    needs: [preflight, test, integration, doltserver, cmd, store, http, backend, proxied,
+            server-storage, cmd-dolt, pure, release-cross, package-mcp, package-npm, windows-versioncontrolops]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - env:
+          RESULTS: ${{ toJSON(needs) }}
+          EXPECTED: ${{ format('{0}:{1}:{2}', github.event.number, github.event.pull_request.base.sha, github.event.pull_request.head.sha) }}
+        shell: python
+        run: |
+          import hashlib, json, os, re
+          env = os.environ
+          actual = json.loads(env["RESULTS"])
+          jobs = set("preflight test integration doltserver cmd store http backend proxied server-storage cmd-dolt pure release-cross package-mcp package-npm windows-versioncontrolops".split())
+          if actual.keys() != jobs or any(job["result"] != "success" for job in actual.values()):
+              raise SystemExit("Missing, skipped, cancelled or failed trial job")
+          pin = actual["preflight"]["outputs"]["pin"]
+          number, base, head, merge, tree, workflow, revision, run, attempt, plan = pin.split(":")
+          if (env["OPT_IN"] != env["EXPECTED"] or env["EXPECTED"] != ":".join([number, base, head])
+                  or merge != env["GITHUB_SHA"] or not re.fullmatch("[0-9a-f]{40}", tree)
+                  or workflow != env["GITHUB_WORKFLOW_REF"] or revision != env["GITHUB_WORKFLOW_SHA"]
+                  or revision != merge or run != env["GITHUB_RUN_ID"] or attempt != "1"
+                  or attempt != env["GITHUB_RUN_ATTEMPT"]
+                  or plan != "ee928e18d2fbb37c864b27c0752048283a5a18b3b4e7e209ce0115bafcaada7a"):
+              raise SystemExit("Mixed or stale trial")
+          for key in jobs - {"preflight"}:
+              expected = hashlib.sha256(f"{pin}:{key}".encode()).hexdigest()
+              if actual[key]["outputs"] != {"receipt": expected}:
+                  raise SystemExit("Missing or stale evidence for " + key)
+          print("Observational trial only", pin)

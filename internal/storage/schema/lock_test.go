@@ -257,6 +257,7 @@ func TestMigrateUpSeedsIgnorePatternsWhenNoWorkNeeded(t *testing.T) {
 	expectScalar(mock, "SELECT COUNT(*) FROM custom_types", "count", 1)
 	expectScalar(mock, "SELECT COUNT(*) FROM custom_statuses", "count", 1)
 	expectIsBlockedRepairNotOwed(mock)
+	expectRootMetadataCurrent(mock)
 	// The seed inserted rows and no migration pass follows to commit them, so
 	// MigrateUp must commit the heal itself, scoped and labeled.
 	mock.ExpectQuery(regexp.QuoteMeta("CALL DOLT_ADD('dolt_ignore')")).
@@ -304,6 +305,7 @@ func TestMigrateUpSkipsSeedCommitWhenNothingChanged(t *testing.T) {
 	expectScalar(mock, "SELECT COUNT(*) FROM custom_types", "count", 1)
 	expectScalar(mock, "SELECT COUNT(*) FROM custom_statuses", "count", 1)
 	expectIsBlockedRepairNotOwed(mock)
+	expectRootMetadataCurrent(mock)
 
 	applied, err := MigrateUp(context.Background(), db)
 	if err != nil {
@@ -422,6 +424,7 @@ func expectOnePendingMigrationAtSetting(t *testing.T, mock sqlmock.Sqlmock, tran
 		mock.ExpectQuery(`SELECT COUNT\(\*\) FROM INFORMATION_SCHEMA\.TABLES`).
 			WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(0))
 	}
+	expectRootMetadataCurrent(mock)
 	mock.ExpectExec("(?s)^CREATE TABLE IF NOT EXISTS schema_migrations").
 		WillReturnResult(sqlmock.NewResult(0, 0))
 	expectContentHashColumnExists(mock)
@@ -929,6 +932,17 @@ func TestMigrateUpWithLockFreshBootstrapHealResetFailureStaysFatal(t *testing.T)
 // open. They fire only for a non-zero cursor, in ignoredSource's table then
 // floored-table then column sentinel order.
 func expectIgnoredSentinelProbes(mock sqlmock.Sqlmock, present bool) {
+	expectIgnoredTableProbes(mock, present)
+	if present {
+		expectWispDependencyKey(mock)
+	}
+}
+
+func expectWispDependencyKey(mock sqlmock.Sqlmock) {
+	mock.ExpectQuery("SHOW COLUMNS FROM wisp_dependencies LIKE 'id'").WillReturnRows(showColumnsRows("id"))
+}
+
+func expectIgnoredTableProbes(mock sqlmock.Sqlmock, present bool) {
 	for _, table := range ignoredSource.sentinelTables {
 		expectShowTable(mock, table, present)
 	}

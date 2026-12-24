@@ -8,9 +8,9 @@ import (
 	"math/rand"
 	"os"
 	"path/filepath"
-	"strings"
 	"time"
 
+	"github.com/steveyegge/beads/internal/storage"
 	"github.com/steveyegge/beads/internal/storage/dolt"
 	"github.com/steveyegge/beads/internal/types"
 )
@@ -153,7 +153,13 @@ func LargeFromJSONL(ctx context.Context, store *dolt.DoltStore, tempDir string) 
 	return generateFromJSONL(ctx, store, tempDir, cfg)
 }
 
-// generateIssuesWithConfig creates issues with realistic epic hierarchies and cross-links using provided configuration
+// generateIssuesWithConfig creates issues with realistic epic hierarchies and cross-links using provided configuration.
+//
+// The whole dataset is built in memory, with its IDs, labels and dependencies
+// on the issues themselves, and written with batch creates. Creating each
+// issue, dependency and label with a call of its own is one Dolt commit apiece,
+// about four per issue, which takes hours for 10K issues and cannot run in a CI
+// lane.
 func generateIssuesWithConfig(ctx context.Context, store *dolt.DoltStore, cfg DataConfig) error {
 	rng := rand.New(rand.NewSource(cfg.RandSeed)) // #nosec G404 -- deterministic math/rand used for repeatable fixture data
 
@@ -162,179 +168,140 @@ func generateIssuesWithConfig(ctx context.Context, store *dolt.DoltStore, cfg Da
 	numFeatures := int(float64(cfg.TotalIssues) * cfg.FeatureRatio)
 	numTasks := cfg.TotalIssues - numEpics - numFeatures
 
-	// Track created issues for cross-linking
-	var allIssues []*types.Issue
+	allIssues := make([]*types.Issue, 0, cfg.TotalIssues)
 	epicIssues := make([]*types.Issue, 0, numEpics)
 	featureIssues := make([]*types.Issue, 0, numFeatures)
 	taskIssues := make([]*types.Issue, 0, numTasks)
 
-	// Progress tracking
-	createdIssues := 0
-	lastPctLogged := -1
-
-	logProgress := func() {
-		pct := (createdIssues * 100) / cfg.TotalIssues
-		if pct >= lastPctLogged+10 {
-			fmt.Printf("  Progress: %d%% (%d/%d issues created)\n", pct, createdIssues, cfg.TotalIssues)
-			lastPctLogged = pct
-		}
-	}
-
-	// Create epics
-	for i := 0; i < numEpics; i++ {
+	newIssue := func(title, description string, issueType types.IssueType, maxAgeDays int, openRatio float64) *types.Issue {
 		issue := &types.Issue{
-			Title:       fmt.Sprintf("%s (Epic %d)", epicTitles[i%len(epicTitles)], i),
-			Description: fmt.Sprintf("Epic for %s", epicTitles[i%len(epicTitles)]),
-			Status:      randomStatus(rng, cfg.OpenRatio),
+			ID:          fmt.Sprintf("bd-fx%05d", len(allIssues)),
+			Title:       title,
+			Description: description,
+			Status:      randomStatus(rng, openRatio),
 			Priority:    randomPriority(rng),
-			IssueType:   types.TypeEpic,
+			IssueType:   issueType,
 			Assignee:    commonAssignees[rng.Intn(len(commonAssignees))],
-			CreatedAt:   randomTime(rng, cfg.MaxEpicAgeDays),
+			CreatedAt:   randomTime(rng, maxAgeDays),
 			UpdatedAt:   time.Now(),
 		}
-
 		if issue.Status == types.StatusClosed {
 			closedAt := randomTime(rng, cfg.MaxClosedAgeDays)
 			issue.ClosedAt = &closedAt
 		}
-
-		if err := store.CreateIssue(ctx, issue, "fixture"); err != nil {
-			return fmt.Errorf("failed to create epic: %w", err)
-		}
-
-		// Add labels to epics
-		for j := 0; j < rng.Intn(3)+1; j++ {
-			label := commonLabels[rng.Intn(len(commonLabels))]
-			_ = store.AddLabel(ctx, issue.ID, label, "fixture")
-		}
-
-		epicIssues = append(epicIssues, issue)
 		allIssues = append(allIssues, issue)
-		createdIssues++
-		logProgress()
+		return issue
+	}
+	addParent := func(issue, parent *types.Issue) {
+		issue.Dependencies = append(issue.Dependencies, &types.Dependency{
+			IssueID:     issue.ID,
+			DependsOnID: parent.ID,
+			Type:        types.DepParentChild,
+			CreatedAt:   time.Now(),
+			CreatedBy:   "fixture",
+		})
+	}
+	addLabels := func(issue *types.Issue, n int) {
+		seen := make(map[string]bool, n)
+		for j := 0; j < n; j++ {
+			label := commonLabels[rng.Intn(len(commonLabels))]
+			if !seen[label] {
+				seen[label] = true
+				issue.Labels = append(issue.Labels, label)
+			}
+		}
 	}
 
-	// Create features under epics
+	for i := 0; i < numEpics; i++ {
+		epicIssues = append(epicIssues, newIssue(
+			fmt.Sprintf("%s (Epic %d)", epicTitles[i%len(epicTitles)], i),
+			fmt.Sprintf("Epic for %s", epicTitles[i%len(epicTitles)]),
+			types.TypeEpic, cfg.MaxEpicAgeDays, cfg.OpenRatio))
+	}
+
+	// Features under epics
 	for i := 0; i < numFeatures; i++ {
 		parentEpic := epicIssues[i%len(epicIssues)]
-
-		issue := &types.Issue{
-			Title:       fmt.Sprintf("%s (Feature %d)", featureTitles[i%len(featureTitles)], i),
-			Description: fmt.Sprintf("Feature under %s", parentEpic.Title),
-			Status:      randomStatus(rng, cfg.OpenRatio),
-			Priority:    randomPriority(rng),
-			IssueType:   types.TypeFeature,
-			Assignee:    commonAssignees[rng.Intn(len(commonAssignees))],
-			CreatedAt:   randomTime(rng, cfg.MaxFeatureAgeDays),
-			UpdatedAt:   time.Now(),
-		}
-
-		if issue.Status == types.StatusClosed {
-			closedAt := randomTime(rng, cfg.MaxClosedAgeDays)
-			issue.ClosedAt = &closedAt
-		}
-
-		if err := store.CreateIssue(ctx, issue, "fixture"); err != nil {
-			return fmt.Errorf("failed to create feature: %w", err)
-		}
-
-		// Add parent-child dependency to epic
-		dep := &types.Dependency{
-			IssueID:     issue.ID,
-			DependsOnID: parentEpic.ID,
-			Type:        types.DepParentChild,
-			CreatedAt:   time.Now(),
-			CreatedBy:   "fixture",
-		}
-		if err := store.AddDependency(ctx, dep, "fixture"); err != nil {
-			return fmt.Errorf("failed to add feature-epic dependency: %w", err)
-		}
-
-		// Add labels
-		for j := 0; j < rng.Intn(3)+1; j++ {
-			label := commonLabels[rng.Intn(len(commonLabels))]
-			_ = store.AddLabel(ctx, issue.ID, label, "fixture")
-		}
-
+		issue := newIssue(
+			fmt.Sprintf("%s (Feature %d)", featureTitles[i%len(featureTitles)], i),
+			fmt.Sprintf("Feature under %s", parentEpic.Title),
+			types.TypeFeature, cfg.MaxFeatureAgeDays, cfg.OpenRatio)
+		addParent(issue, parentEpic)
+		addLabels(issue, rng.Intn(3)+1)
 		featureIssues = append(featureIssues, issue)
-		allIssues = append(allIssues, issue)
-		createdIssues++
-		logProgress()
 	}
 
-	// Create tasks under features
+	// Tasks under features
 	for i := 0; i < numTasks; i++ {
 		parentFeature := featureIssues[i%len(featureIssues)]
-
-		issue := &types.Issue{
-			Title:       fmt.Sprintf("%s (Task %d)", taskTitles[i%len(taskTitles)], i),
-			Description: fmt.Sprintf("Task under %s", parentFeature.Title),
-			Status:      randomStatus(rng, cfg.OpenRatio),
-			Priority:    randomPriority(rng),
-			IssueType:   types.TypeTask,
-			Assignee:    commonAssignees[rng.Intn(len(commonAssignees))],
-			CreatedAt:   randomTime(rng, cfg.MaxTaskAgeDays),
-			UpdatedAt:   time.Now(),
-		}
-
-		if issue.Status == types.StatusClosed {
-			closedAt := randomTime(rng, cfg.MaxClosedAgeDays)
-			issue.ClosedAt = &closedAt
-		}
-
-		if err := store.CreateIssue(ctx, issue, "fixture"); err != nil {
-			return fmt.Errorf("failed to create task: %w", err)
-		}
-
-		// Add parent-child dependency to feature
-		dep := &types.Dependency{
-			IssueID:     issue.ID,
-			DependsOnID: parentFeature.ID,
-			Type:        types.DepParentChild,
-			CreatedAt:   time.Now(),
-			CreatedBy:   "fixture",
-		}
-		if err := store.AddDependency(ctx, dep, "fixture"); err != nil {
-			return fmt.Errorf("failed to add task-feature dependency: %w", err)
-		}
-
-		// Add labels
-		for j := 0; j < rng.Intn(2)+1; j++ {
-			label := commonLabels[rng.Intn(len(commonLabels))]
-			_ = store.AddLabel(ctx, issue.ID, label, "fixture")
-		}
-
+		issue := newIssue(
+			fmt.Sprintf("%s (Task %d)", taskTitles[i%len(taskTitles)], i),
+			fmt.Sprintf("Task under %s", parentFeature.Title),
+			types.TypeTask, cfg.MaxTaskAgeDays, cfg.OpenRatio)
+		addParent(issue, parentFeature)
+		addLabels(issue, rng.Intn(2)+1)
 		taskIssues = append(taskIssues, issue)
-		allIssues = append(allIssues, issue)
-		createdIssues++
-		logProgress()
 	}
 
-	fmt.Printf("  Progress: 100%% (%d/%d issues created) - Complete!\n", cfg.TotalIssues, cfg.TotalIssues)
-
-	// Add cross-links between tasks across epics using configured ratio
+	// Add cross-links between tasks across epics using configured ratio. A link
+	// is recorded on the later-created task and points at the earlier one, so
+	// every target exists by the time its row is written and the links cannot
+	// form a cycle.
 	numCrossLinks := int(float64(numTasks) * cfg.CrossLinkRatio)
 	for i := 0; i < numCrossLinks; i++ {
-		fromTask := taskIssues[rng.Intn(len(taskIssues))]
-		toTask := taskIssues[rng.Intn(len(taskIssues))]
-
-		// Avoid self-dependencies
-		if fromTask.ID == toTask.ID {
+		a := rng.Intn(len(taskIssues))
+		b := rng.Intn(len(taskIssues))
+		if a == b {
+			continue // avoid self-dependencies
+		}
+		if a < b {
+			a, b = b, a
+		}
+		from, to := taskIssues[a], taskIssues[b]
+		dup := false
+		for _, d := range from.Dependencies {
+			if d.DependsOnID == to.ID {
+				dup = true
+				break
+			}
+		}
+		if dup {
 			continue
 		}
-
-		dep := &types.Dependency{
-			IssueID:     fromTask.ID,
-			DependsOnID: toTask.ID,
+		from.Dependencies = append(from.Dependencies, &types.Dependency{
+			IssueID:     from.ID,
+			DependsOnID: to.ID,
 			Type:        types.DepBlocks,
 			CreatedAt:   time.Now(),
 			CreatedBy:   "fixture",
-		}
-
-		// Ignore cycle errors for cross-links (they're expected)
-		_ = store.AddDependency(ctx, dep, "fixture")
+		})
 	}
 
+	if err := createIssuesInBatches(ctx, store, allIssues); err != nil {
+		return err
+	}
+	fmt.Printf("  Progress: 100%% (%d/%d issues created) - Complete!\n", cfg.TotalIssues, cfg.TotalIssues)
+	return nil
+}
+
+// createIssuesInBatches writes issues, with their labels and dependencies, in
+// one batch create per fixtureBatchSize issues. A dependency may point at an
+// issue of the same batch or of an earlier one, so callers order issues with
+// every target before its dependents.
+func createIssuesInBatches(ctx context.Context, store *dolt.DoltStore, issues []*types.Issue) error {
+	const fixtureBatchSize = 1000
+	for start := 0; start < len(issues); start += fixtureBatchSize {
+		end := start + fixtureBatchSize
+		if end > len(issues) {
+			end = len(issues)
+		}
+		if err := store.CreateIssuesWithFullOptions(ctx, issues[start:end], "fixture", storage.BatchCreateOptions{
+			SkipPrefixValidation: true,
+		}); err != nil {
+			return fmt.Errorf("failed to create issues %d-%d: %w", start, end, err)
+		}
+		fmt.Printf("  Progress: %d%% (%d/%d issues created)\n", end*100/len(issues), end, len(issues))
+	}
 	return nil
 }
 
@@ -357,10 +324,12 @@ func generateFromJSONL(ctx context.Context, store *dolt.DoltStore, tempDir strin
 		return fmt.Errorf("failed to get all issues: %w", err)
 	}
 
+	ids := make([]string, 0, len(allIssues))
 	for _, issue := range allIssues {
-		if err := store.DeleteIssue(ctx, issue.ID); err != nil {
-			return fmt.Errorf("failed to delete issue %s: %w", issue.ID, err)
-		}
+		ids = append(ids, issue.ID)
+	}
+	if _, err := store.DeleteIssues(ctx, ids, true, true, false); err != nil {
+		return fmt.Errorf("failed to delete issues: %w", err)
 	}
 
 	// Import from JSONL
@@ -438,44 +407,13 @@ func importFromJSONL(ctx context.Context, store *dolt.DoltStore, path string) er
 		issues = append(issues, &issue)
 	}
 
-	// Import issues directly using storage interface
-	// Step 1: Create all issues first (without dependencies/labels)
-	type savedMetadata struct {
-		deps   []*types.Dependency
-		labels []string
-	}
-	metadata := make(map[string]savedMetadata)
-
-	for _, issue := range issues {
-		// Save dependencies and labels for later
-		metadata[issue.ID] = savedMetadata{
-			deps:   issue.Dependencies,
-			labels: issue.Labels,
-		}
-		issue.Dependencies = nil
-		issue.Labels = nil
-
-		if err := store.CreateIssue(ctx, issue, "fixture"); err != nil {
-			return fmt.Errorf("failed to create issue %s: %w", issue.ID, err)
-		}
-	}
-
-	// Step 2: Add all dependencies (now that all issues exist)
-	for issueID, meta := range metadata {
-		for _, dep := range meta.deps {
-			if err := store.AddDependency(ctx, dep, "fixture"); err != nil {
-				// Ignore duplicate and cycle errors
-				if !strings.Contains(err.Error(), "already exists") &&
-					!strings.Contains(err.Error(), "cycle") {
-					return fmt.Errorf("failed to add dependency for %s: %w", issueID, err)
-				}
-			}
-		}
-
-		// Add labels
-		for _, label := range meta.labels {
-			_ = store.AddLabel(ctx, issueID, label, "fixture")
-		}
+	// Create every issue, with its dependencies and labels, in one batch: a
+	// dependency may point at any issue of the batch, whatever its position in
+	// the file.
+	if err := store.CreateIssuesWithFullOptions(ctx, issues, "fixture", storage.BatchCreateOptions{
+		SkipPrefixValidation: true,
+	}); err != nil {
+		return fmt.Errorf("failed to import issues: %w", err)
 	}
 
 	return nil

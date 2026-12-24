@@ -2055,7 +2055,7 @@ const wantRBERunsOn = "${{ github.repository_owner_id == '" + gastownhallOwnerID
 // main.yml's push-to-main-only Windows and macOS savers, on the exact labels
 // pr.yml's Windows and macOS legs run on (no GitHub-hosted leg is left to
 // seed, ga-96smfk.22).
-const mainBlacksmithWindows4vcpuRunsOn = blacksmithWindows4vcpuRunsOn
+const mainBlacksmithWindows4vcpuRunsOn = "${{ '" + blacksmithWindowsLabel + "' }}"
 const mainBlacksmithMacOSGoBuildCacheRunsOn = "${{ '" + blacksmithMacOSLabel + "' }}"
 
 // main.yml's push-to-main-only macOS test job, on Blacksmith macOS.

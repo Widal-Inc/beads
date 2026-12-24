@@ -251,7 +251,17 @@ Bazel inputs: `bazel test //... --config=ci`, with `--config=remote-exec`
 when some rc file names an executor and `--config=fork-cache` otherwise.
 `BD_PREPUSH_SUITE=rbe|cache|go` picks the mode; `go` (and the fallback when
 bazel is not installed) runs `make test-go` under a banner saying it is not
-the suite CI gates on.
+the suite CI gates on. Git exports `GIT_DIR` to a hook, absolute when the push
+comes from a linked worktree, and with it set every git command a test runs
+in its own temp directory acts on the pushing repository: test commits,
+branches and config (`core.bare`, `core.fsmonitor`, `user.name`) would land in
+the shared `.git`. So the hook runs the suite with every repository-scoped git
+variable removed (`git rev-parse --local-env-vars`, `GIT_NAMESPACE` and the
+`GIT_CONFIG_KEY_<n>`/`GIT_CONFIG_VALUE_<n>` pairs), the suite script and
+`scripts/ci/lib/test-env.sh` (`scripts/test.sh`) clear them again for a direct
+run (`scripts/ci/lib/git-env.sh`), and `scripts/pre_push_suite_test.go` pins all
+of it, including that a hook run from a linked worktree leaves that
+repository's config, refs, HEAD and index unchanged.
 
 ## Plain `go test` (Inner Loop)
 
@@ -368,7 +378,10 @@ proxied-server cmd/bd tier ("Test (Proxied Dolt Cmd N/15)",
 server-Dolt storage tier ("Test (Server Dolt Conformance)", "Test (Server
 Dolt Full Suite N/16)", `//internal/storage/dolt:dolt_server_*_test`, plus
 the `versioncontrolops` tests on the `local` backend,
-`//internal/storage/versioncontrolops:versioncontrolops_dolt_test`), which
+`//internal/storage/versioncontrolops:versioncontrolops_dolt_test`, and the
+fixtures package's small tests (`TestSmall*`),
+`//internal/testutil/fixtures:fixtures_dolt_test`, which skip without a Dolt
+server and so run in no other lane; its 10K and 20K tests run by hand), which
 builds with the integration tag like `--config=integration`. Each shard runs
 its CI job's shard script, so for `--config=doltserver-integration` Bazel
 shard k runs the tests of job k+1 (both split the manifest's 16-shard block

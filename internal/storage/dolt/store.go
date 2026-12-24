@@ -1234,6 +1234,8 @@ func (s *DoltStore) withReadTx(ctx context.Context, fn func(tx *sql.Tx) error) e
 		// defaulting to canonicalJournalShape (PR A1).
 		clearShape := issueops.ScopeEventsJournalShape(tx, s.journalShape.Load())
 		defer clearShape()
+		clearIndexes := issueops.ScopeMetadataIndexesTransaction(ctx, tx)
+		defer clearIndexes()
 		return fn(tx)
 	})
 }
@@ -1348,6 +1350,8 @@ func (s *DoltStore) withReadTxLongTimeout(ctx context.Context, fn func(tx *sql.T
 			return fmt.Errorf("begin read tx: %w", err)
 		}
 		defer func() { _ = tx.Rollback() }()
+		clearIndexes := issueops.ScopeMetadataIndexesTransaction(ctx, tx)
+		defer clearIndexes()
 		return fn(tx)
 	})
 }
@@ -1484,6 +1488,8 @@ func (s *DoltStore) commitWriteTxOn(ctx context.Context, beginner txBeginner, fn
 	if err != nil {
 		return issueops.BlockedRecheck{}, fmt.Errorf("begin write tx: %w", err)
 	}
+	clearIndexes := issueops.ScopeMetadataIndexesTransaction(ctx, tx)
+	defer clearIndexes()
 	clearJournalScope := s.scopeEventsJournalTransaction(tx)
 	defer clearJournalScope()
 	clearVersionScope, err := s.scopeVersionedHistoryTransaction(ctx, tx)

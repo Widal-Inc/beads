@@ -16,6 +16,15 @@ import (
 	"github.com/steveyegge/beads/internal/storage/schema"
 )
 
+// fullMigrationChainBudget bounds one initSchemaOnDB over a database that has
+// never been initialized, the whole migration chain. It is a hang detector,
+// not a speed requirement: the product puts no deadline on a migration (see
+// runMigrationWithWatchdog, which only warns), and one chain took 35s on fast
+// hardware and 57-102s on a loaded 18-core host, so a 60s budget failed tests
+// whose behavior was correct. A canceled lock wait that left the lock held
+// would never finish, so five minutes still catches the bug these tests guard.
+const fullMigrationChainBudget = 5 * time.Minute
+
 // TestConcurrentInitSchema verifies that concurrent initSchemaOnDB calls on a
 // fresh database do not corrupt the schema. All DDL uses IF NOT EXISTS / ON
 // DUPLICATE KEY so concurrent execution is idempotent.
@@ -28,7 +37,7 @@ func TestConcurrentInitSchema(t *testing.T) {
 		t.Skip("no Dolt test server available")
 	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), fullMigrationChainBudget)
 	defer cancel()
 
 	// Create a fresh database that has never been initialized.
@@ -199,7 +208,7 @@ func TestInitSchemaBlocksOnMigrationLock(t *testing.T) {
 		if err != nil {
 			t.Fatalf("initSchemaOnDB after releasing migration lock: %v", err)
 		}
-	case <-time.After(60 * time.Second):
+	case <-time.After(fullMigrationChainBudget):
 		t.Fatal("initSchemaOnDB did not complete after releasing migration lock")
 	}
 }
@@ -294,7 +303,7 @@ func TestInitSchemaCanceledLockWaitDoesNotBlockFutureInit(t *testing.T) {
 	}
 	defer secondDB.Close()
 
-	verifyCtx, verifyCancel := context.WithTimeout(context.Background(), 60*time.Second)
+	verifyCtx, verifyCancel := context.WithTimeout(context.Background(), fullMigrationChainBudget)
 	defer verifyCancel()
 	if _, err := initSchemaOnDBWithRetry(verifyCtx, secondDB); err != nil {
 		t.Fatalf("second initSchemaOnDB after canceled lock wait: %v", err)
@@ -355,7 +364,7 @@ func TestMigrationLockReleaseIgnoresCanceledCallerContext(t *testing.T) {
 	}
 	defer secondDB.Close()
 
-	verifyCtx, verifyCancel := context.WithTimeout(context.Background(), 60*time.Second)
+	verifyCtx, verifyCancel := context.WithTimeout(context.Background(), fullMigrationChainBudget)
 	defer verifyCancel()
 	if _, err := initSchemaOnDBWithRetry(verifyCtx, secondDB); err != nil {
 		t.Fatalf("second initSchemaOnDB after canceled-context release: %v", err)

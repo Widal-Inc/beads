@@ -158,7 +158,7 @@ func TestIgnoredPendingMigrationDirtyTablesDetectsWispDependencies(t *testing.T)
 	expectCursorProbe(mock, "ignored_schema_migrations", true)
 	mock.ExpectQuery(`SELECT COALESCE\(MAX\(version\), 0\) FROM ignored_schema_migrations`).
 		WillReturnRows(sqlmock.NewRows([]string{"version"}).AddRow(2))
-	expectIgnoredSentinelProbes(mock, true)
+	expectIgnoredTableProbes(mock, true)
 
 	touched, err := ignoredSource.pendingMigrationDirtyTables(context.Background(), db, map[string]dirtyTableState{
 		"wisp_dependencies": {},
@@ -2364,6 +2364,7 @@ func TestAllMigrationsSQLAppliesThroughDoltCLIAndRecordsLatestVersion(t *testing
 	}
 	runDoltCommand(t, dir, "init", "--name", "test", "--email", "test@example.com")
 	runDoltSQL(t, dir, AllMigrationsSQL())
+	requireDoltCount(t, dir, "SELECT COUNT(*) AS c FROM metadata WHERE `key` = '"+rootMetadataMigrationKey("issues")+"' AND value = '1'", "1")
 
 	rows := queryDoltCSV(t, dir, `
 SELECT COALESCE(MAX(version), 0) AS max_version, COUNT(*) AS version_count
@@ -2770,6 +2771,10 @@ func newWispsAbsentDB(t *testing.T) *wispsAbsentDB {
 		t.Fatalf("sqlmock.New: %v", err)
 	}
 	t.Cleanup(func() { _ = db.Close() })
+	// A completed split is valid at all three replay checkpoints.
+	for i := 0; i < 3; i++ {
+		guardExpectColumns(mock, wispDepTable, "id", "depends_on_issue_id", "depends_on_wisp_id", "depends_on_external")
+	}
 	// Registered twice, once per firing of the {ignored_schema_migrations, 7}
 	// and {ignored_schema_migrations, 15} repairs; go-sqlmock v1.5.2 predates
 	// ExpectedQuery.Times, so the same expectation is set up twice instead of
@@ -2929,9 +2934,8 @@ func TestRunMigrationsLargeRigNoticeOnlyOnMainSource(t *testing.T) {
 	stderr = &ignoredBuf
 	// This assertion (no large-rig notice on the ignored-source pass) does
 	// not depend on applying every ignored migration, so bound below the
-	// {ignored_schema_migrations, 7} repair rather than answering it (7, not
-	// 15: ensureWispIsBlockedForRecompute now dispatches at both versions).
-	_, err := runMigrations(context.Background(), &mockDB{}, ignoredSource, 0, 6, false)
+	// {ignored_schema_migrations, 3} split check.
+	_, err := runMigrations(context.Background(), &mockDB{}, ignoredSource, 0, 2, false)
 	stderr = orig
 	if err != nil {
 		t.Fatalf("runMigrations(ignoredSource): %v", err)
@@ -3081,4 +3085,130 @@ WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = '%s'`, table))
 	runDoltSQL(t, dir, "RENAME TABLE bd_events_seq TO bd_events_seq_case")
 	runDoltSQL(t, dir, "RENAME TABLE bd_events_seq_case TO BD_EVENTS_SEQ")
 	agree("table stored in another case", "bd_events_seq", true)
+}
+
+// TestIgnoredWispReplay runs the same locked migration path as a write open.
+// An upgraded clone can have its generated column before the unique arrival
+// index, unlike a fresh store. On Dolt 2.6.0 an UPDATE joining that table
+// through an alias fails at PREPARE, even with no rows in the target.
+func TestIgnoredWispReplay(t *testing.T) {
+	port := testutil.StartIsolatedDoltContainer(t)
+	ctx := t.Context()
+	db, err := sql.Open("mysql", "root@tcp(127.0.0.1:"+port+")/beads_test?multiStatements=true&parseTime=true&interpolateParams=true")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	conn, err := db.Conn(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	exec := func(query string, args ...any) {
+		t.Helper()
+		if _, err := conn.ExecContext(ctx, query, args...); err != nil {
+			t.Fatalf("%s: %v", query, err)
+		}
+	}
+	check := func(query string, want int) {
+		t.Helper()
+		var got int
+		if err := conn.QueryRowContext(ctx, query).Scan(&got); err != nil || got != want {
+			t.Fatalf("%s: got %d, %v, want %d", query, got, err, want)
+		}
+	}
+	open := func() {
+		t.Helper()
+		if _, err := MigrateUpWithLock(ctx, conn, "beads_test"); err != nil {
+			t.Fatal(err)
+		}
+		if needed, err := migrationWorkNeeded(ctx, conn); err != nil || needed {
+			t.Fatalf("work still needed after open: %v, %v", needed, err)
+		}
+	}
+	steps := func(from, to int) {
+		t.Helper()
+		if n, err := runMigrations(ctx, conn, ignoredSource, from, to, false); err != nil || n != to-from {
+			t.Fatalf("ignored %d to %d: %d steps, %v", from, to, n, err)
+		}
+	}
+	open()
+	exec("ALTER TABLE wisps DROP COLUMN arrival_seq")
+	steps(28, 29)
+	// Exercise the other joined input independently as well.
+	exec("CREATE UNIQUE INDEX probe_issue_arrival ON issues (arrival_seq)")
+	exec("INSERT INTO issues (id,title,description,design,acceptance_criteria,notes,updated_at) VALUES ('b','b','','','','','2001-01-01'),('c','c','','','','','2001-01-01')")
+	exec("INSERT INTO wisps (id,title,description,design,acceptance_criteria,notes,updated_at) VALUES ('a','a','','','','','2001-01-01'),('b','b','','','','','2001-01-01')")
+	exec("CALL DOLT_ADD('-A')")
+	exec("CALL DOLT_COMMIT('-m','fixture')")
+	checkStamps := func() {
+		t.Helper()
+		check("SELECT COUNT(*) FROM wisps WHERE updated_at='2001-01-01'", 2)
+		check("SELECT COUNT(*) FROM issues WHERE updated_at='2001-01-01'", 2)
+	}
+	checkKeys := func() {
+		t.Helper()
+		check("SELECT COUNT(*) FROM information_schema.statistics WHERE table_schema=DATABASE() AND table_name='wisp_dependencies' AND index_name IN ('idx_wisp_dep_wisp_target','idx_wisp_dep_issue_target','idx_wisp_dep_external_target')", 3)
+		check("SELECT COUNT(*) FROM information_schema.table_constraints WHERE table_schema=DATABASE() AND table_name='wisp_dependencies' AND constraint_type='FOREIGN KEY'", 3)
+		exec("INSERT INTO wisp_dependencies(id,issue_id,depends_on_wisp_id) VALUES(UUID(),'b','a')")
+		check("SELECT COUNT(*) FROM wisp_dependencies WHERE issue_id='b' AND depends_on_wisp_id='a'", 1)
+	}
+
+	// Losing only dependencies leaves all 32 cursor rows in place.
+	exec("DROP TABLE wisp_dependencies")
+	check("SELECT MAX(version) FROM ignored_schema_migrations", LatestIgnoredVersion())
+	open()
+	checkKeys()
+	open()
+	check("SELECT COUNT(*) FROM wisp_dependencies", 1)
+	checkStamps()
+
+	// Replay with a populated legacy table. A local target wins a tie.
+	legacy := func() {
+		t.Helper()
+		exec("DROP TABLE wisp_dependencies")
+		steps(0, 2)
+		exec("INSERT INTO wisp_dependencies(issue_id,depends_on_id) VALUES ('a','b'),('a','c'),('a','external:z'),('a','unknown')")
+	}
+	legacy()
+	steps(2, 5)
+	checkKeys()
+	check("SELECT COUNT(*) FROM wisp_dependencies WHERE depends_on_wisp_id='b' OR depends_on_issue_id='c' OR depends_on_external IN ('external:z','unknown')", 4)
+	checkStamps()
+	exec("INSERT INTO child_counters(parent_id,last_child) VALUES ('b',8)")
+	exec("INSERT INTO wisp_child_counters(parent_id,last_child) VALUES ('b',3)")
+	steps(10, 11)
+	steps(10, 11)
+	check("SELECT last_child FROM wisp_child_counters WHERE parent_id='b'", 8)
+	check("SELECT COUNT(*) FROM child_counters WHERE parent_id='b'", 0)
+	checkStamps()
+
+	// Model the autocommitted prefix of the old failing 0003. The
+	// surviving physical target is the only copy of b. Neither a missing
+	// nor a contradictory split may be acknowledged, even on retry.
+	legacy()
+	for _, col := range wispDependenciesSplitTargetColumns() {
+		exec("ALTER TABLE wisp_dependencies ADD COLUMN " + col.name + " " + col.definition)
+	}
+	for _, cursor := range []int{LatestIgnoredVersion(), 4, 3, 2} {
+		exec("DELETE FROM ignored_schema_migrations WHERE version > ?", cursor)
+		for attempt := 0; attempt < 2; attempt++ {
+			if needed, err := migrationWorkNeeded(ctx, conn); err != nil || !needed {
+				t.Fatalf("cursor %d: partial table reads as current: %v, %v", cursor, needed, err)
+			}
+			if _, err := MigrateUpWithLock(ctx, conn, "beads_test"); !errors.Is(err, errIncompleteWispSplit) {
+				t.Fatalf("cursor %d: expected split refusal, got %v", cursor, err)
+			}
+			check("SELECT MAX(version) FROM ignored_schema_migrations", cursor)
+			check("SELECT COUNT(*) FROM wisp_dependencies WHERE issue_id='a' AND depends_on_id='b' AND depends_on_wisp_id IS NULL", 1)
+			check("SELECT COUNT(*) FROM wisp_dependencies", 4)
+			checkStamps()
+		}
+	}
+	exec("UPDATE wisp_dependencies SET depends_on_wisp_id='b', depends_on_issue_id='c' WHERE depends_on_id='b'")
+	if _, err := MigrateUpWithLock(ctx, conn, "beads_test"); !errors.Is(err, errIncompleteWispSplit) {
+		t.Fatalf("expected ambiguous split refusal, got %v", err)
+	}
+	check("SELECT COUNT(*) FROM wisp_dependencies WHERE depends_on_id='b' AND depends_on_wisp_id='b' AND depends_on_issue_id='c'", 1)
+	check("SELECT MAX(version) FROM ignored_schema_migrations", 2)
 }

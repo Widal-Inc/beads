@@ -1,4 +1,5 @@
 load("@rules_go//go:def.bzl", "go_library", "go_test")
+load("@rules_shell//shell:sh_test.bzl", "sh_test")
 
 go_library(
     name = "fixtures",
@@ -6,24 +7,69 @@ go_library(
     importpath = "github.com/steveyegge/beads/internal/testutil/fixtures",
     visibility = ["//:__subpackages__"],
     deps = [
+        "//internal/storage",
         "//internal/storage/dolt",
         "//internal/types",
     ],
 )
 
-# integration-only: fixtures_test.go is `//go:build integration`, so outside
-# --config=integration this target has no tests; the tag keeps it out of
-# --config=prcore/ci (hand-written, gazelle keeps it).
+# Every test in fixtures_test.go is `//go:build integration` and needs a Dolt
+# sql-server (testutil.RequireDoltContainer), which the integration lane's
+# BEADS_TEST_SKIP=dolt turns into a skip, so run there the target has no
+# passing test and the hosted verifier rightly rejects it. It is therefore
+# built only as the input of fixtures_dolt_test below, which runs the same
+# binary against a hermetic Dolt (hand-written, gazelle keeps it).
+#
+# Tags:
+#   manual: not part of //...; a build input only fixtures_dolt_test needs.
 go_test(
     name = "fixtures_test",
     srcs = ["fixtures_test.go"],
     embed = [":fixtures"],
-    tags = ["integration-only"],
+    tags = ["manual"],
     deps = [
         "//internal/storage/dolt",
         "//internal/testutil",
         "//internal/types",
     ],
+)
+
+# fixtures_test run against a local dolt sql-server, so its tests really run:
+# no BEADS_TEST_SKIP, no -short, and a server that cannot start fails the
+# target (BEADS_TEST_REQUIRE_DOLT_CONTAINER=1) instead of skipping it. It joins
+# the server-storage tier, the lane that has the pinned dolt in its runfiles.
+#
+# Only TestSmallDolt and TestSmallFromJSONL run here: the same generators at
+# 400 issues. The 10K and 20K tests (TestLargeDolt, TestXLargeDolt,
+# TestLargeFromJSONL) write about 16 issues a second into a server (measured
+# with the pinned dolt 2.6.0 on a busy host: 1000 issues in about a minute),
+# which is 40+ minutes for the three, far over this target's 18m limit; they
+# stay for runs by hand (`go test -run Large`, with the env below).
+#
+# Tags:
+#   dolt-server-integration: starts hermetic dolt sql-servers from the pinned
+#     dolt in the test wrapper's runfiles (BEADS_TEST_DOLT_SERVER=local),
+#     under the integration build tag; excluded from --config=prcore/ci and
+#     --config=integration, selected by --config=doltserver-integration.
+sh_test(
+    name = "fixtures_dolt_test",
+    size = "large",
+    # The binary's -test.timeout fires (with a goroutine dump) before Bazel's
+    # 1200s action limit (eternal under the lane's --test_timeout).
+    timeout = "eternal",
+    srcs = ["//tools/bazel:go_test_variant.sh"],
+    args = [
+        "$(rootpath :fixtures_test)",
+        "-test.run=^TestSmall",
+        "-test.timeout=18m",
+    ],
+    data = [":fixtures_test"],
+    env = {
+        "BEADS_TEST_DOLT_SERVER": "local",
+        "BEADS_TEST_GIT_IDENTITY": "1",
+        "BEADS_TEST_REQUIRE_DOLT_CONTAINER": "1",
+    },
+    tags = ["dolt-server-integration"],
 )
 
 # --- begin repo_files (managed by tools/bazel/go_srcs.py; run `make bazel-sync`) ---

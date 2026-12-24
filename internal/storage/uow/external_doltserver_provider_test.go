@@ -601,6 +601,14 @@ func TestOpenAndInitSchemaDiscardsSessionOfFailedAttempt(t *testing.T) {
 	// Pre-create the database so the open takes the fast path, whose pool is
 	// the one handed out.
 	const database = "failed_attempt_session"
+	// The database is not the open's own creation, so the open holds no
+	// fresh-bootstrap authority. The injected fault fires after the last
+	// numbered migration and before the durable root metadata extension that
+	// follows it, so the retry finds that extension pending on a shared
+	// database and, like any pending migration there, needs the operator's
+	// consent. The test is about the discarded session, not the consent
+	// gate, so it gives the consent the way a script does.
+	t.Setenv(schema.AllowRemoteMigrateEnv, "1")
 	admin, err := sql.Open("mysql", buildDSN("tcp", ep, "", "root", "", ""))
 	require.NoError(t, err)
 	defer admin.Close()

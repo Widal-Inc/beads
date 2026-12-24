@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"slices"
 	"strings"
 	"time"
 
@@ -364,8 +365,12 @@ func mergeIssuesConflictRow(row rawConflictRow) (issuesRowMerge, bool) {
 	theirsWinLWW := lwwUsable && theirUpdated.After(ourUpdated)
 
 	// Classify every data column once; the group rules below read the map.
-	// row_lock is deliberately not a data column here (see above).
-	cols := row.dataColumns(issuesKeyColumn, "row_lock")
+	// row_lock is deliberately not a data column here (see above). The root
+	// index column is generated from metadata: it must neither participate in
+	// independent merge decisions nor appear in the UPDATE write-back.
+	cols := slices.DeleteFunc(row.dataColumns(issuesKeyColumn, "row_lock"), func(col string) bool {
+		return isRootMetadataField("issues", col)
+	})
 	verdicts := make(map[string]cellVerdict, len(cols))
 	theirVals := make(map[string]any, len(cols))
 	for _, col := range cols {

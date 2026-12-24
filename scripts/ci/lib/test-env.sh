@@ -6,10 +6,16 @@ if [[ -n "${BEADS_CI_TEST_ENV_SH_LOADED:-}" ]]; then
 fi
 BEADS_CI_TEST_ENV_SH_LOADED=1
 
+# shellcheck source=git-env.sh
+source "$(dirname "${BASH_SOURCE[0]}")/git-env.sh"
+
 beads_test_env_enter() {
     if [[ "${BEADS_TEST_ENV_DISABLE:-0}" == "1" ]]; then
         return 0
     fi
+    # A hook's GIT_DIR (and its siblings) would point every fixture's git at
+    # the repository that ran the hook.
+    beads_clear_git_env
     if [[ "${BEADS_TEST_ENV_ACTIVE:-0}" == "1" ]]; then
         return 0
     fi

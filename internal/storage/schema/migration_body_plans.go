@@ -18,7 +18,7 @@ import (
 // unindexed stand-in copy of wisp_dependencies. A clone with ~14k wisp
 // dependencies did not finish 0059 in two hours.
 //
-// A plan swaps exactly the recursive recompute CTE list of one registered
+// A recompute plan swaps exactly the recursive recompute CTE list of one registered
 // file for an equivalent set-based one, optionally preceded by index DDL on
 // tables the file itself creates and drops. Everything before WITH RECURSIVE
 // (stand-in setup, guarded copies, the zeroing UPDATE) and from the final
@@ -45,6 +45,13 @@ type migrationBodyPlan struct {
 	indexDDL []string
 	// cte is the replacement for the text from head up to finalUpdate.
 	cte string
+	// For UPDATE JOIN plans, replace only these unique SQL fragments
+	// instead of a CTE. Keep the timestamp guard around the entire step.
+	joins []joinRewrite
+}
+
+type joinRewrite struct {
+	original, replacement string
 }
 
 const migrationPlanHead = "\nWITH RECURSIVE\n"
@@ -226,6 +233,26 @@ func recomputeBlockedCTE(wispDeps, wisps string) string {
 // migrationBodyPlans is keyed like preMigrationRepairs. Tests swap it to
 // exercise drift; production never mutates it.
 var migrationBodyPlans = map[repairKey]migrationBodyPlan{
+	// Dolt 2.6.0 fails to prepare an UPDATE joining an aliased wisps
+	// after its generated root column and then its unique arrival index
+	// are installed. This can happen when only wisp_dependencies is lost.
+	{"ignored_schema_migrations", 3}: {
+		dir:    "migrations/ignored",
+		name:   "0003_split_wisp_dependencies_target.up.sql",
+		sha256: "f82947deeafe589598e2a1802eddf17712bd322692f924bb5653b0fbd5c46a0d",
+		joins: []joinRewrite{
+			{"UPDATE wisp_dependencies wd JOIN wisps w ON w.id =", "UPDATE wisp_dependencies wd JOIN wisps ON wisps.id ="},
+			{"UPDATE wisp_dependencies wd JOIN issues i ON i.id =", "UPDATE wisp_dependencies wd JOIN issues ON issues.id ="},
+		},
+	},
+	{"ignored_schema_migrations", 11}: {
+		dir:    "migrations/ignored",
+		name:   "0011_cleanup_orphaned_child_counters.up.sql",
+		sha256: "0efade0ecb620420ee42127d3f67230da108e31f2ff3c4281855a8dc9e187ecd",
+		joins: []joinRewrite{
+			{"JOIN wisps w ON w.id = cc.parent_id SET wcc.last_child", "JOIN wisps ON wisps.id = cc.parent_id SET wcc.last_child"},
+		},
+	},
 	{"schema_migrations", 59}: {
 		dir:         "migrations",
 		name:        "0059_recompute_null_gate_is_blocked.up.sql",
@@ -274,6 +301,15 @@ func (p migrationBodyPlan) apply(dir, name string, data []byte) (string, error) 
 		return "", fmt.Errorf("execution plan for %s/%s expects content hash %s, embedded file hashes to %s", p.dir, p.name, p.sha256, got)
 	}
 	body := string(data)
+	if len(p.joins) > 0 {
+		for _, join := range p.joins {
+			if strings.Count(body, join.original) != 1 {
+				return "", fmt.Errorf("execution plan for %s/%s: expected exactly one %q", p.dir, p.name, join.original)
+			}
+			body = strings.Replace(body, join.original, join.replacement, 1)
+		}
+		return body, nil
+	}
 	if p.head == "" || p.finalUpdate == "" {
 		return "", fmt.Errorf("execution plan for %s/%s has an empty anchor", p.dir, p.name)
 	}
