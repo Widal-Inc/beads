@@ -277,6 +277,16 @@ sh_test(
     tags = ["dolt-server"],
 )
 
+# The docsync guard TestRootMetadataIndexEntryPointsUseTheScope parses these
+# files; it pins which functions must use the root-metadata index scope.
+exports_files(
+    [
+        "dolt_sql_provider.go",
+        "uow.go",
+    ],
+    visibility = ["//test/docsync:__pkg__"],
+)
+
 # --- begin go_srcs (managed by tools/bazel/go_srcs.py; run `make bazel-sync`) ---
 
 filegroup(
@@ -289,16 +299,6 @@ filegroup(
 )
 
 # --- end go_srcs ---
-
-# The docsync guard TestRootMetadataIndexEntryPointsUseTheScope parses these
-# files; it pins which functions must use the root-metadata index scope.
-exports_files(
-    [
-        "dolt_sql_provider.go",
-        "uow.go",
-    ],
-    visibility = ["//test/docsync:__pkg__"],
-)
 
 # --- begin repo_files (managed by tools/bazel/go_srcs.py; run `make bazel-sync`) ---
 

@@ -1020,7 +1020,7 @@ func TestBazelRetiredLanesCannotBeNarrowed(t *testing.T) {
 		// a required local dolt sql-server. The 13m Go timeout fires (with a
 		// goroutine dump) before the large size's 900s limit.
 		"//internal/storage/schema:schema_dolt_test": {
-			[]string{"$(rootpath :schema_test)", "-test.run=^TestIgnoredWispReplay$", "-test.timeout=13m"},
+			[]string{"$(rootpath :schema_test)", "-test.run=^TestIgnoredWispReplay$$", "-test.timeout=13m"},
 			map[string]string{"BEADS_TEST_DOLT_SERVER": "local", "BEADS_TEST_REQUIRE_DOLT_CONTAINER": "1"},
 		},
 		// No legacy job's either: the fixtures package's integration tests,

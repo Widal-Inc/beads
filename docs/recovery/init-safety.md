@@ -100,7 +100,7 @@ team before doing this.
 
 ## init-adoption-refused
 
-In releases after v1.3.4.
+In builds from `main` after 1.3.4 (not in 1.4.0).
 
 **Exit code:** `1`
 
@@ -558,7 +558,7 @@ rows rarely apply there.
 
 ## init-repoint
 
-In releases after v1.3.4.
+In builds from `main` after 1.3.4 (not in 1.4.0).
 
 **Symptom**
 

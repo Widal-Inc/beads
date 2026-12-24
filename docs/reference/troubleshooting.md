@@ -89,7 +89,7 @@ BEADS_DIR=/path/to/.beads bd list
 
 ### Missing metadata.json: bd refuses to open, or picked the wrong database
 
-In releases after v1.3.4, an embedded workspace without
+In builds from `main` after 1.3.4 (not in 1.4.0), an embedded workspace without
 `.beads/metadata.json` selects its database as described in
 [Configuration](/reference/configuration#missing-metadatajson): it uses the
 sole existing database, honors `BEADS_DOLT_SERVER_DATABASE`, and refuses when

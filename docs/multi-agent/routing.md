@@ -59,7 +59,7 @@ in yet, opens the one embedded database it holds, or its default database when
 it holds none or several; a prefix route in an orchestrator's `routes.jsonl`
 always needs the target's `dolt_database`, for reads as well as writes.
 
-In releases after v1.3.4, on a proxied-server launcher, `bd mol bond` looks an operand up in the served
+In builds from `main` after 1.3.4 (not in 1.4.0), on a proxied-server launcher, `bd mol bond` looks an operand up in the served
 database first and then through its prefix route, so a formula can be bonded
 to a molecule that a routed rig holds. Both operands must live in the same
 place: the bond is written in the rig's own database when both are there (or
@@ -103,7 +103,7 @@ which is opened read-only for the lookup. How the lookup works:
   `bd close`, ...) too, which open the routed store for writing. Adding a
   route is broader than a shortcut for `bd show`.
 
-In releases after v1.3.4, in an embedded or server-mode workspace, when no route or auto-route
+In builds from `main` after 1.3.4 (not in 1.4.0), in an embedded or server-mode workspace, when no route or auto-route
 searched another store and the ID's prefix is not among the current store's
 configured prefixes (`issue_prefix` and `allowed_prefixes`), `bd show` says
 so instead of suggesting the bead never existed:
@@ -246,7 +246,7 @@ bd repo sync                     # import beads from all additional repos
 bd repo remove ~/.beads-planning # remove, deleting its hydrated beads
 ```
 
-In releases after v1.3.4, `bd repo add` stores a relative path as the absolute path it names from the
+In builds from `main` after 1.3.4 (not in 1.4.0), `bd repo add` stores a relative path as the absolute path it names from the
 directory you run it in, so the entry points at the same repo wherever later
 commands run. Absolute paths, remote URLs and `~/` paths are stored as typed.
 A `~/` entry stays relative to each user's home directory, which keeps the
@@ -259,8 +259,8 @@ versions are removed by their stored spelling.
 imports the beads with their original prefixes and `source_repo` set,
 skipping repos whose export hasn't changed. `bd init --contributor` wires
 hydration up automatically; `bd doctor` warns when routing targets are
-missing from `repos.additional`. It compares routing targets and hydration
-entries canonically, so equivalent spellings of one directory do not warn.
+missing from `repos.additional`. In builds from `main` after 1.3.4 (not in 1.4.0), it compares routing targets and
+hydration entries canonically, so equivalent spellings of one directory do not warn.
 
 Once hydrated, beads from other repos are ordinary rows in your database —
 filter by provenance or link them with normal dependencies:
@@ -328,8 +328,8 @@ bd repo sync
 
 ### bd show says an ID's prefix is not among this store's prefixes
 
-In releases after v1.3.4, the ID belongs to a store this workspace did not search. Run the command from
-a workspace attached to the store that issues the prefix, or add a prefix
+This hint is printed only by builds from `main` after 1.3.4 (not in 1.4.0). The ID belongs to a store this
+workspace did not search. Run the command from a workspace attached to the store that issues the prefix, or add a prefix
 route to this workspace's `routes.jsonl` (see
 [Looking up a bead in another store by prefix](#looking-up-a-bead-in-another-store-by-prefix)).
 The hint is not printed when a route or auto-route did search another store
