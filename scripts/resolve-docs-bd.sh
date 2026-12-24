@@ -37,9 +37,15 @@ if [ -x "$CACHED_BD" ]; then
     exit 0
 fi
 
-# Make sure the pinned tag exists locally; shallow CI checkouts may not have
-# fetched tags.
-if ! git -C "$PROJECT_ROOT" rev-parse --verify --quiet "refs/tags/$PIN^{commit}" >/dev/null; then
+# The downstream fork (1478909940) does not mirror upstream release tags.
+# Fetch only the canonical pinned tag, even if the checkout already has a
+# same-named tag. Git rejects conflicting tags without --force. Keep full
+# history for the docs drift check's merge-base attribution.
+if [ "${GITHUB_REPOSITORY_ID:-}" = "1478909940" ]; then
+    echo "docs pin: fetching tag $PIN from gastownhall/beads..." >&2
+    git -C "$PROJECT_ROOT" fetch --no-tags https://github.com/gastownhall/beads.git "refs/tags/$PIN:refs/tags/$PIN" >&2
+# Otherwise preserve the local-tag/origin behavior for upstream and local runs.
+elif ! git -C "$PROJECT_ROOT" rev-parse --verify --quiet "refs/tags/$PIN^{commit}" >/dev/null; then
     echo "docs pin: fetching tag $PIN from origin..." >&2
     git -C "$PROJECT_ROOT" fetch --depth=1 origin "refs/tags/$PIN:refs/tags/$PIN" >&2
 fi

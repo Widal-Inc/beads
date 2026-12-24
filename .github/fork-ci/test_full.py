@@ -2,6 +2,7 @@
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import tempfile
 import unittest
@@ -10,6 +11,7 @@ from unittest import mock
 import yaml
 
 import full
+import ownership
 import userns
 
 FLOW = yaml.safe_load(Path(".github/workflows/pr.yml").read_text())
@@ -20,6 +22,127 @@ OMITTED = {"BAZEL_EMBEDDED", "BAZEL_INTEGRATION", "BAZEL_PROXIED",
 
 
 class ForkCoverage(unittest.TestCase):
+    def test_docs_release_pin_uses_canonical_source(self):
+        self.check_docs_release_pin()
+
+    def test_docs_release_pin_ignores_caller_git_environment(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            decoy = Path(tmp) / "decoy"
+            decoy.mkdir()
+            env = {key: value for key, value in os.environ.items() if not key.startswith("GIT_")}
+            env.update(GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull)
+
+            def git(*args):
+                return subprocess.check_output(["git", "-C", str(decoy), *args], env=env,
+                                               text=True, stderr=subprocess.PIPE).strip()
+
+            git("init", "-b", "decoy")
+            git("config", "user.name", "Decoy")
+            git("config", "user.email", "decoy@example.invalid")
+            (decoy / "tracked").write_text("decoy\n")
+            git("add", "tracked")
+            git("commit", "-m", "decoy")
+            git("tag", "decoy-tag")
+            git_dir = decoy / ".git"
+
+            def snapshot():
+                return {
+                    "refs": git("show-ref"),
+                    "HEAD": (git_dir / "HEAD").read_bytes(),
+                    "config": (git_dir / "config").read_bytes(),
+                    "index": (git_dir / "index").read_bytes(),
+                    "tracked": (decoy / "tracked").read_bytes(),
+                }
+
+            before = snapshot()
+            hostile_env = dict(GIT_DIR=str(git_dir), GIT_WORK_TREE=str(decoy),
+                               GIT_INDEX_FILE=str(git_dir / "index"), GIT_CONFIG_COUNT="1",
+                               GIT_CONFIG_KEY_0="core.bare", GIT_CONFIG_VALUE_0="true")
+            try:
+                with mock.patch.dict(os.environ, hostile_env):
+                    self.check_docs_release_pin()
+            finally:
+                self.assertEqual(snapshot(), before)
+
+    def check_docs_release_pin(self):
+        validate = next(step for step in FLOW["jobs"]["check-doc-flags"]["steps"]
+                        if step.get("name") == "Validate docs against CLI")
+        self.assertEqual(validate["run"], "./scripts/check-doc-flags.sh ./bd")
+        resolver = Path("scripts/resolve-docs-bd.sh").resolve()
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            env = {key: value for key, value in os.environ.items() if not key.startswith("GIT_")}
+            env.update(GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1",
+                       GIT_ALLOW_PROTOCOL="file", TMPDIR=tmp, GITHUB_REPOSITORY_ID="")
+
+            def git(repo, *args):
+                return subprocess.check_output(["git", "-C", str(repo), *args], env=env,
+                                               text=True, stderr=subprocess.PIPE).strip()
+
+            upstream = root / "upstream"
+            upstream.mkdir()
+            git(upstream, "init", "-b", "main")
+            git(upstream, "config", "user.name", "Fixture")
+            git(upstream, "config", "user.email", "fixture@example.invalid")
+            git(upstream, "commit", "--allow-empty", "-m", "release")
+            git(upstream, "tag", "-a", "v1.4.0", "-m", "release")
+            git(upstream, "tag", "unrelated")
+            tag = git(upstream, "rev-parse", "refs/tags/v1.4.0")
+            commit = git(upstream, "rev-parse", "HEAD")
+            git(upstream, "commit", "--allow-empty", "-m", "fork base")
+            fork = root / "fork"
+            git(root, "clone", "--no-tags", upstream.as_uri(), str(fork))
+
+            # Only the compiler is stubbed. Real Git fetches tags and checks
+            # out the release, and the stand-in binary records that commit.
+            bin_dir = root / "bin"
+            bin_dir.mkdir()
+            go = bin_dir / "go"
+            go.write_text('#!/bin/bash\nset -eu\n'
+                          '[[ "$CGO_ENABLED" == 0 && "$*" == "build -tags gms_pure_go -o $5 ./cmd/bd/" ]]\n'
+                          'git rev-parse HEAD > "$5"\nchmod +x "$5"\n')
+            go.chmod(0o755)
+            env["PATH"] = str(bin_dir) + os.pathsep + env["PATH"]
+
+            def resolve(name, origin, canonical=None, local_tag=False, conflict=False, succeeds=True):
+                checkout = root / name
+                git(root, "clone", "--no-tags", origin.as_uri(), str(checkout))
+                (checkout / "scripts").mkdir()
+                shutil.copy2(resolver, checkout / "scripts/resolve-docs-bd.sh")
+                (checkout / "docs").mkdir()
+                (checkout / "docs/cli-docs.pin").write_text("# release\nv1.4.0\n")
+                if canonical:
+                    git(checkout, "config", f"url.{canonical.as_uri()}.insteadOf", "https://github.com/gastownhall/beads.git")
+                if local_tag:
+                    git(checkout, "fetch", "--no-tags", upstream.as_uri(), "refs/tags/v1.4.0:refs/tags/v1.4.0")
+                if conflict:
+                    git(checkout, "tag", "v1.4.0")
+                    conflicting_tag = git(checkout, "rev-parse", "refs/tags/v1.4.0")
+                result = subprocess.run(["bash", str(checkout / "scripts/resolve-docs-bd.sh")],
+                                        env=dict(env, GITHUB_REPOSITORY_ID=str(full.REPO_ID) if canonical else ""),
+                                        text=True, capture_output=True)
+                self.assertEqual(result.returncode == 0, succeeds, result.stdout + result.stderr)
+                binary = checkout / "build/docs-bd/v1.4.0/bd"
+                if succeeds:
+                    self.assertEqual(Path(result.stdout.strip()), binary)
+                    self.assertEqual(binary.read_text().strip(), commit)
+                    self.assertEqual(git(checkout, "rev-parse", "refs/tags/v1.4.0"), tag)
+                    if canonical:
+                        self.assertEqual(git(checkout, "tag", "--list"), "v1.4.0")
+                        self.assertEqual(git(checkout, "rev-parse", "--is-shallow-repository"), "false")
+                else:
+                    self.assertEqual(result.stdout, "")
+                    self.assertFalse(binary.exists())
+                    if conflict:
+                        self.assertEqual(git(checkout, "rev-parse", "refs/tags/v1.4.0"), conflicting_tag)
+
+            resolve("old-fork", fork, succeeds=False)
+            resolve("fixed-fork", fork, upstream)
+            resolve("upstream-checkout", upstream)
+            resolve("local-tag", fork, local_tag=True)
+            resolve("missing-canonical-tag", upstream, fork, succeeds=False)
+            resolve("conflicting-tag", fork, upstream, conflict=True, succeeds=False)
+
     def test_graph(self):
         self.assertEqual(JOB["strategy"], {"fail-fast": False, "matrix": {"target": list(full.CELLS)}})
         self.assertEqual(len(set(full.CELLS)), 9)
@@ -97,6 +220,152 @@ class ForkCoverage(unittest.TestCase):
         self.assertLess(setup.index('userns.py linux-sandbox "$install_base/linux-sandbox"'),
                         setup.index('"$install_base/linux-sandbox" -N -- "$trial/probe"'))
         self.assertIn("test --strategy=TestRunner=linux-sandbox --sandbox_default_allow_network=false", setup)
+
+    def test_private_root_only_for_ca_lanes(self):
+        with mock.patch.object(full, "run") as run, mock.patch.object(full, "execute") as execute:
+            for cell in full.CELLS:
+                run.reset_mock()
+                execute.reset_mock()
+                full.qualify(cell)
+                if cell in ("http", "integration"):
+                    self.assertEqual(run.call_args_list, [mock.call("bazel", "shutdown"),
+                        mock.call("bash", ".github/fork-ci/private-root.sh", cell)])
+                    execute.assert_not_called()
+                else:
+                    run.assert_not_called()
+                    execute.assert_called_once_with(cell)
+
+    def test_private_root_proves_identity_and_network_before_lane(self):
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.dict(os.environ, RUNNER_TEMP=tmp):
+            trial = Path(tmp) / "hosted"
+            trial.mkdir()
+            with mock.patch.object(full, "root_identity") as identity, \
+                 mock.patch.object(full, "capture", return_value="/pinned/install/abcd"), \
+                 mock.patch.object(full, "run") as run, mock.patch.object(full, "execute") as execute:
+                identity.side_effect = ValueError("bad root")
+                with self.assertRaisesRegex(ValueError, "bad root"):
+                    full.execute_private_root("http", 1001, 1001, [1001, 27])
+                run.assert_not_called()
+                execute.assert_not_called()
+                identity.side_effect = None
+                run.side_effect = subprocess.CalledProcessError(1, "linux-sandbox")
+                with self.assertRaises(subprocess.CalledProcessError):
+                    full.execute_private_root("integration", 1001, 1001, [1001, 27])
+                execute.assert_not_called()
+                run.side_effect = None
+                full.execute_private_root("http", 1001, 1001, [1001, 27])
+                args = run.call_args_list[-2].args
+                self.assertEqual(args[:3], ("/pinned/install/abcd/linux-sandbox", "-N", "-M"))
+                self.assertEqual(args[4:11], ("-m", "/tmp", "-w", "/tmp", "--", "python3", "-B"))
+                self.assertEqual(args[-3:], (str(trial / "probe"), "1001", "1001"))
+                identity.assert_called_with(1001, 1001, [1001, 27])
+                execute.assert_called_once_with("http")
+                self.assertEqual(run.call_args, mock.call("bazel", "shutdown"))
+
+    def test_ownership_probe_rejects_wrong_owner_and_unsafe_modes(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            directory = Path(tmp)
+            uid = directory.stat().st_uid
+            ownership.owned_directory(directory, uid)
+            with self.assertRaisesRegex(ValueError, "untrusted fixture ancestor"):
+                ownership.owned_directory(directory, uid + 1)
+            directory.chmod(0o770)
+            with self.assertRaisesRegex(ValueError, "untrusted fixture ancestor"):
+                ownership.owned_directory(directory, uid)
+            directory.chmod(0o707)
+            with self.assertRaisesRegex(ValueError, "untrusted fixture ancestor"):
+                ownership.owned_directory(directory, uid)
+            directory.chmod(0o700)
+            link = directory / "link"
+            link.symlink_to(directory)
+            with self.assertRaisesRegex(ValueError, "untrusted fixture ancestor"):
+                ownership.owned_directory(link, uid)
+        with self.assertRaisesRegex(ValueError, "non-root"):
+            ownership.root_identity(0, 0)
+        # The shell must refuse a non-hosted invocation before sudo or mkdir.
+        env = dict(os.environ, RUNNER_ENVIRONMENT="self-hosted")
+        result = subprocess.run(["bash", ".github/fork-ci/private-root.sh", "http"], env=env)
+        self.assertNotEqual(result.returncode, 0)
+
+    def test_private_root_worker_ids_and_capabilities(self):
+        with mock.patch.object(ownership.os, "getresuid", return_value=(1001,) * 3) as uid, \
+             mock.patch.object(ownership.os, "getresgid", return_value=(1002,) * 3) as gid, \
+             mock.patch.object(ownership.os, "getgroups", return_value=[27, 1002]), \
+             mock.patch.object(ownership.Path, "read_text") as status:
+            fields = {"CapPrm": 0, "CapEff": 0, "CapAmb": 0}
+            status.side_effect = lambda: "\n".join(f"{key}: {value:016x}" for key, value in fields.items())
+            ownership.worker_identity(1001, 1002, [1002, 27])
+            for field in fields:
+                fields[field] = 1
+                with self.assertRaisesRegex(ValueError, field):
+                    ownership.worker_identity(1001, 1002, [1002, 27])
+                fields[field] = 0
+            with self.assertRaisesRegex(ValueError, "supplementary"):
+                ownership.worker_identity(1001, 1002, [1002])
+            uid.return_value = (1001, 1001, 0)
+            with self.assertRaisesRegex(ValueError, "saved"):
+                ownership.worker_identity(1001, 1002)
+            uid.return_value = (1001,) * 3
+            gid.return_value = (1002, 1002, 0)
+            with self.assertRaisesRegex(ValueError, "saved"):
+                ownership.worker_identity(1001, 1002)
+
+    def test_private_root_worker_environment_after_identity(self):
+        values = ["PATH=/pinned/bin:/usr/bin", "GITHUB_WORKSPACE=/worker"]
+        with mock.patch.object(ownership, "root_identity") as identity, \
+             mock.patch.object(ownership.os, "chdir") as chdir, \
+             mock.patch.object(ownership.os, "execvpe") as execute:
+            identity.side_effect = ValueError("capability leak")
+            with self.assertRaisesRegex(ValueError, "capability leak"):
+                ownership.enter_worker("http", "1001", "1002", "27,1002", values)
+            execute.assert_not_called()
+            chdir.assert_not_called()
+            identity.side_effect = None
+            ownership.enter_worker("http", "1001", "1002", "27,1002", values)
+            identity.assert_called_with(1001, 1002, [27, 1002])
+            chdir.assert_called_once_with("/worker")
+            execute.assert_called_once_with("python3",
+                ["python3", "-B", ".github/fork-ci/full.py", "execute-private-root", "http", "1001", "1002", "27,1002"],
+                {"PATH": "/pinned/bin:/usr/bin", "GITHUB_WORKSPACE": "/worker"})
+
+    def test_private_root_shell_validation(self):
+        def control(code, *args, env=None):
+            return subprocess.run(["bash", "-c", 'source .github/fork-ci/private-root.sh; ' + code,
+                                   "control", *args], env=env, capture_output=True, text=True)
+
+        # Real same-namespace and malformed namespace calls must fail before
+        # the privileged stage allocates its path.
+        self.assertNotEqual(control('private_namespace "$(readlink /proc/self/ns/mnt)"').returncode, 0)
+        self.assertNotEqual(control("private_namespace invalid").returncode, 0)
+        self.assertNotEqual(control("trusted_mount_parent /tmp").returncode, 0)
+        with tempfile.TemporaryDirectory() as tmp:
+            directory = Path(tmp)
+            directory.chmod(0o777)
+            self.assertNotEqual(control('trusted_mount_parent "$1"', tmp).returncode, 0)
+            link = directory / "link"
+            link.symlink_to("/run")
+            self.assertNotEqual(control('trusted_mount_parent "$1"', str(link)).returncode, 0)
+        if os.getuid() != 0:
+            args = '"$$" "$(readlink /proc/$$/ns/mnt)" "$(id -u)" "$(id -g)"'
+            self.assertEqual(control(f'caller_identity {args} "$(caller_groups "$$")"').returncode, 0)
+            self.assertNotEqual(control(f'caller_identity {args} 0').returncode, 0)
+        self.assertNotEqual(control('caller_identity "$$" "$(readlink /proc/$$/ns/mnt)" 0 0 ""').returncode, 0)
+
+        necessary = dict(HOME="/home/runner", PATH="/pinned/bin:/usr/bin", RUNNER_TEMP="/worker/temp",
+                         GITHUB_WORKSPACE="/worker/workspace", GITHUB_RUN_ID="1", GITHUB_RUN_ATTEMPT="2")
+        env = dict(necessary, LD_PRELOAD="/bad", BASH_ENV="/bad", GITHUB_TOKEN="fake", PYTHONPATH="/bad")
+        # Invoke the non-privileged control shell with no startup or loader
+        # injection. Set suspect values only inside the shell before capture.
+        result = control('export LD_PRELOAD=/bad BASH_ENV=/bad; worker_environment; '
+                         'validate_worker_environment "${worker_env[@]}"; printf "%s\\n" "${worker_env[@]}"',
+                         env={key: value for key, value in env.items() if key not in ("LD_PRELOAD", "BASH_ENV")})
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(dict(line.split("=", 1) for line in result.stdout.splitlines()), necessary)
+        valid = [f"{key}={value}" for key, value in necessary.items()]
+        self.assertEqual(control('validate_worker_environment "$@"', *valid).returncode, 0)
+        for invalid in ("BASH_ENV=/bad", "LD_PRELOAD=/bad", "PATH=/bad", "--help", "GITHUB_TOKEN=fake"):
+            self.assertNotEqual(control('validate_worker_environment "$@"', *valid, invalid).returncode, 0)
+        self.assertNotEqual(control('validate_worker_environment "$@"', *valid[:-1]).returncode, 0)
 
     def test_preflight_requires_event_merge_parents(self):
         # Clone via file:// so Git honors the depth, just as checkout does.

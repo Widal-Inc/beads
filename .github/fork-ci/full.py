@@ -3,6 +3,7 @@ import argparse
 import json
 import os
 import shutil
+import tempfile
 from pathlib import Path
 import subprocess
 import sys
@@ -14,9 +15,11 @@ from observations import xml_case
 from run import SHARDS, capture, run, test
 from verify import EMBEDDED, PLAN, PURE, check_graph, targets
 from equivalence import testlog_xmls
+from ownership import root_identity
 
 CELLS = (*EMBEDDED, "integration", "proxied", "server-storage", "cmd-dolt", "doltserver")
 REPO_ID = 1478909940
+PRIVATE_ROOT_CELLS = ("http", "integration")
 CA_LABEL = "//internal/httpclient:httpclient_served_test"
 CA_CASE = "TestCAFileHygieneRefusesGroupWritableFile"
 CA_SKIP = f"{CA_LABEL} {CA_CASE} other"
@@ -158,13 +161,49 @@ def execute(cell):
     print("Full local qualification passed:", cell)
 
 
+def execute_private_root(cell, uid, gid, groups):
+    require(cell in PRIVATE_ROOT_CELLS, "unexpected private-root lane")
+    root_identity(uid, gid, groups)
+    trial = Path(os.environ["RUNNER_TEMP"]) / "hosted"
+    try:
+        sandbox = Path(capture("bazel", "info", "install_base")) / "linux-sandbox"
+        # Match Bazel's normal hermetic /tmp bind, with its user-owned source.
+        # Exercise the pinned sandbox with the same network isolation as the tests.
+        with tempfile.TemporaryDirectory(dir=trial) as scratch:
+            run(str(sandbox), "-N", "-M", scratch, "-m", "/tmp", "-w", "/tmp", "--",
+                "python3", "-B", str(Path(__file__).with_name("ownership.py").resolve()),
+                str(trial / "probe"), str(uid), str(gid))
+        execute(cell)
+    finally:
+        # Do not leave a daemon retaining the private mount namespace.
+        run("bazel", "shutdown")
+
+
+def qualify(cell):
+    if cell in PRIVATE_ROOT_CELLS:
+        # The server created during setup must not execute actions in the old
+        # mount namespace. Its replacement starts inside the private root.
+        run("bazel", "shutdown")
+        run("bash", ".github/fork-ci/private-root.sh", cell)
+    else:
+        execute(cell)
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("preflight")
     commands.add_parser("execute").add_argument("cell", choices=CELLS)
+    private = commands.add_parser("execute-private-root")
+    private.add_argument("cell", choices=PRIVATE_ROOT_CELLS)
+    private.add_argument("uid", type=int)
+    private.add_argument("gid", type=int)
+    private.add_argument("groups")
     args = parser.parse_args()
     if args.command == "preflight":
         preflight()
+    elif args.command == "execute-private-root":
+        execute_private_root(args.cell, args.uid, args.gid,
+                             [int(group) for group in args.groups.split(",")] if args.groups else [])
     else:
-        execute(args.cell)
+        qualify(args.cell)
