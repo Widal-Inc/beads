@@ -237,7 +237,7 @@ sh_test(
     srcs = ["//tools/bazel:go_test_variant.sh"],
     args = [
         "$(rootpath :schema_test)",
-        "-test.run=^TestIgnoredWispReplay$",
+        "-test.run=^TestIgnoredWispReplay$$",
         # Fires (with a goroutine dump) before the large size's 900s limit.
         "-test.timeout=13m",
     ],

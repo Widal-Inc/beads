@@ -192,7 +192,7 @@ does, and make `main`'s migration tolerate the repaired shape. RELEASING.md
 The fork's root-metadata index (a generated column `metadata_root_bead_id`
 with the index `idx_<table>_root_metadata`, on `issues` and on `wisps`) was
 reviewed in full. These points were found, decided and left as they are,
-because each fix would change behavior and this branch holds docs, tests and CI
+because each fix would change behavior and the follow-up that recorded them holds docs, tests and CI
 only. Change one in a separate, reviewed change that says so.
 
 - **The shape check is byte-exact on purpose.** `RootMetadataIndexShapeSQL`

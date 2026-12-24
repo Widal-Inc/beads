@@ -100,6 +100,8 @@ team before doing this.
 
 ## init-adoption-refused
 
+In releases after v1.3.4.
+
 **Exit code:** `1`
 
 **Symptom**
@@ -111,7 +113,7 @@ bd init refuses: git origin already has Dolt history, and bd will not adopt it w
   ...
 ```
 
-or, after you answer anything but `y` at the `[y/N]` prompt:
+or, after you answer anything but `y` or `yes` at the `[y/N]` prompt:
 
 ```
 bd init stopped: adoption of git origin's Dolt history was declined.

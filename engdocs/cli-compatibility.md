@@ -31,8 +31,8 @@ marked as available after 1.3.4:
   `metadata.json` picks its database, and `bd doctor --check=export`.
 
 The remaining 1.4.0 pages were not checked line by line against this build. A
-page may describe 1.4.0 behavior that the fork's `bd` lacks (the macOS user
-config path, the default of `backup.enabled`, the audit sidecar's `claimed`
+page may describe 1.4.0 behavior that the fork's `bd` lacks (the
+default of `backup.enabled`, the audit sidecar's `claimed`
 entries, a flag column in the configuration table), and a command's flags and
 output may differ. `bd help <command>` and `bd <command> --help` come from the
 binary you run, so they are the authority; treat the user docs as the 1.4.0
