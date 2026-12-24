@@ -53,7 +53,11 @@ leaves the gate red. See [COVERAGE.md](COVERAGE.md#what-the-gate-trusts).
 
 Eligibility requires Widal-Inc/beads, numeric ID 1478909940 on the event and
 both PR repositories, human sender and author, and target
-`release/her-710-4c21dde`. PR 9 is excluded. There is no dispatch, push,
+`release/her-710-4c21dde` (a temporary release branch: when it is replaced, change it in
+`identity.py`, `workflow.yml`, `coverage_review.py` and the tests that name it,
+and re-render `native-ci.yml`). PR 9, which validated release
+snapshots against another base and has merged, is excluded by number. There is
+no dispatch, push,
 queue, tag, release, privileged trigger or input-selected checkout. Every
 worker checks out the event merge at depth two without persisting credentials.
 The workflow uses contents read only, no secrets, no OIDC and no remote
@@ -159,7 +163,8 @@ runtime, disk use, sandbox support, image capabilities, concurrency and free
 capacity still need measurement. A resource or setup failure stops the run.
 
 Only a `ready_for_review` transition on a non-draft PR within the public
-fork targeting `release/her-710-4c21dde` can qualify. PR 9 is excluded.
+fork targeting the release branch named above can qualify. PR 9 is excluded
+(see above).
 The sender and author must be users. The sender, actor and triggering
 actor must agree. Only workflow run number 1, attempt 1 qualifies.
 All jobs check both values, including workers reusing a preflight result.

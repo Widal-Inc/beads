@@ -186,3 +186,43 @@ by its own `migrationWorkNeeded` term, as `ensureBackfilledCustomStatusesCustomT
 does, and make `main`'s migration tolerate the repaired shape. RELEASING.md
 ("Backports") has the full recipe.
 
+
+## The root-metadata index: limits we accepted
+
+The fork's root-metadata index (a generated column `metadata_root_bead_id`
+with the index `idx_<table>_root_metadata`, on `issues` and on `wisps`) was
+reviewed in full. These points were found, decided and left as they are,
+because each fix would change behavior and this branch holds docs, tests and CI
+only. Change one in a separate, reviewed change that says so.
+
+- **The shape check is byte-exact on purpose.** `RootMetadataIndexShapeSQL`
+  compares Dolt's rendering of the generated expression byte for byte, and
+  `root_metadata.go` reports "incompatible shape" when a table differs after
+  the `ALTER` ran. The proof must never accept a shape it did not verify, so
+  it fails closed. The supported floor is Dolt 2.6.0, the version the hermetic
+  tests use. When the Dolt pin moves, run `TestIgnoredWispReplay` and the
+  embedded root-metadata migration tests first; if the rendering changed,
+  update the expression in `RootMetadataIndexShapeSQL` and in
+  `extensions/root_metadata_*.sql` together.
+- **Open cost.** A converged open makes about eight more round trips than the
+  base release (four statements per tier, plus `SHOW COLUMNS` on
+  `wisp_dependencies` when the cursor is read). Nobody has measured it. Measure
+  it, on a large database, before arguing for a cheaper proof.
+- **No forward-drift guard in two helpers.** `migrationWorkNeeded` and
+  `migrateUpAfterReconcile` do not refuse a database whose version is above
+  `LatestVersion()`, unlike the consent and remote gates. Every caller was
+  traced and refuses earlier, so a newer database never reaches them. A new
+  caller must go through the gated entry points, not call them directly.
+- **The down file is documentation.** `extensions/root_metadata_issues.down.sql`
+  is referenced by no code, like the `migrations/*.down.sql` files, which also
+  run nowhere. It has no `wisps` counterpart because a counterpart would be as
+  dead; we add none.
+- **Names in generic code.** The column and index are named for the
+  orchestration layer's `gc.root_bead_id` metadata key. That key is the one
+  workflow lookup the index serves; a generic indexed-metadata mechanism would
+  be a design change and is not planned. One comment in `historyoffequiv` also
+  carries the tracker id of this work as a label, not as logic.
+- **Consent on upgrade.** Every existing database already at the latest schema
+  version is refused until the operator consents to the index migration. This
+  needs a release note when the fork cuts a release, and the note should name
+  the consent step.

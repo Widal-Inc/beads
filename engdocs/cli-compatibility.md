@@ -39,6 +39,26 @@ binary you run, so they are the authority; treat the user docs as the 1.4.0
 description they say they are. When the fork next rebases onto a release, the
 docs, the pin and the version move together.
 
+Four smaller points about the refreshed docs were decided and left, because
+they are upstream's text and the fork follows upstream's docs until its next
+rebase:
+
+- The user docs teach `bd migrate schema --force` for a shared or proxied
+  database. That is how 1.4.0 is documented, and the fork's binary accepts it.
+  Whether upstream's rule against recommending the flag should apply to those
+  pages is upstream's call; open the question there, not here.
+- Two links use anchors that the docs build, not this repository's checks,
+  resolves: `/architecture/dolt#maintenance-%E2%80%94-bd-prune-and-bd-purge`
+  in `docs/getting-started/tour.md` and
+  `/getting-started/upgrading#one-beads/-db-file-sealed-sqlite-bridge` in
+  `docs/recovery/legacy-upgrades.md`. Open the rendered pages to check them
+  after the next docs publish; the local link check cannot.
+- `AGENTS.md` points to "the shared agent-skills repository" without a link.
+  That is upstream's wording and this repository does not name the address.
+- The `beads-docs` skill lost its three `references/*.md` files in the same
+  refresh, and its `SKILL.md` no longer refers to them. We keep the refreshed
+  skill.
+
 ## Memory keys and date filters
 
 `bd remember some-key` recalls an exact key, including long and dotted ones

@@ -390,6 +390,40 @@ runs the manifest's own 34-shard block, bin-packed by measured duration (the
 manifest's legacy 15-shard, bd-init-cost-proxy block, once read by PR Risk's
 retired fork/push jobs, has been deleted; those jobs no longer exist).
 
+The fixtures package's tests are written with these decisions in mind. Its
+dataset generator is test support only (no other package imports it), and it
+changed with the performance work: epics carry no labels, issues cross-link
+from later to earlier ones, ids are the fixed `bd-fx%05d`, and the JSONL
+variants import one all-or-nothing batch. The sizes are asserted exactly (the
+small dataset has 40 epics, 120 features and 240 tasks, with one label on each
+feature and task), so a generator change that keeps the total but shifts the
+mix fails `TestSmall*`. Timings and benchmark numbers taken before that change
+are not comparable with later ones: do not read a before-and-after delta
+across it. `newFixtureStore` gives each test a database of its own
+(`testdb_<hex>`) and drops none of them. That is harmless on the hermetic
+server a Bazel action starts, which dies with the action. On a long-lived
+shared test server, drop the leftovers by hand
+(`SHOW DATABASES LIKE 'testdb\_%'`). The Large, XLarge and large JSONL tests
+stay tagged manual and run by hand, as the paragraph above says: their cost
+(minutes each) is not worth a lane while only the small dataset guards the
+generator's shape.
+
+Some tests that start `bd` or run the whole migration chain against a real
+Dolt wait up to five minutes (`bdSubprocessBudget`, `fullMigrationChainBudget`,
+and three more call sites) where they once waited sixty seconds. The longer
+budget is deliberate: a hermetic Dolt on a loaded hosted runner starts and
+migrates slowly, and a timeout there is a flaky failure, not a finding. No
+baseline of the real durations was recorded. If you tighten a budget, take the
+numbers from a hosted run's log first.
+
+The new consent and gate refusals are not asserted by their wording, so
+rewording one fails no test; a test that must depend on a message should
+assert it explicitly. The upgrade guide under `docs/` describes only the
+1.4.0 manual repair of the blocked flags. The automatic repair that main and
+the fork's build run is described in `cli-compatibility.md` ("Blocked flag
+repair on main"), which is why the docs test for that repair no longer looks
+for the automatic-repair phrases in the upgrade guide.
+
 `--config=doltserver-cmd` (`//cmd/bd:bd_dolt_server_test`, bazel.yml's
 advisory `bazel-cmd-dolt` job) runs the whole integration-tagged cmd/bd
 suite on the `local` backend: the Dolt-gated cmd/bd tests (`TestCLI_*`, the
