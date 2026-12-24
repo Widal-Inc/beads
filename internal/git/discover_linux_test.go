@@ -3,6 +3,7 @@
 package git
 
 import (
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -11,18 +12,19 @@ import (
 )
 
 // discoveryFixtureEnv is the environment fixture git runs under: the process
-// environment minus every discovery override, with no system or user config.
+// environment minus every discovery override, with no system or user config
+// and stable English diagnostics.
 func discoveryFixtureEnv(t *testing.T) []string {
 	t.Helper()
 	var env []string
 	for _, kv := range os.Environ() {
 		name, _, _ := strings.Cut(kv, "=")
-		if strings.HasPrefix(name, "GIT_") || name == "HOME" {
+		if strings.HasPrefix(name, "GIT_") || name == "HOME" || name == "LC_ALL" {
 			continue
 		}
 		env = append(env, kv)
 	}
-	return append(env, "HOME="+t.TempDir(), "GIT_CONFIG_NOSYSTEM=1",
+	return append(env, "HOME="+t.TempDir(), "GIT_CONFIG_NOSYSTEM=1", "LC_ALL=C",
 		"GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@example.com",
 		"GIT_COMMITTER_NAME=t", "GIT_COMMITTER_EMAIL=t@example.com")
 }
@@ -45,7 +47,19 @@ func gitRevParse(t *testing.T, env []string, dir string) revParseResult {
 	cmd.Dir, cmd.Env = dir, env
 	out, err := cmd.Output()
 	if err != nil {
-		return revParseResult{notRepo: true}
+		var exit *exec.ExitError
+		if !errors.As(err, &exit) {
+			t.Fatalf("run git rev-parse in %s: %v", dir, err)
+		}
+		stderr := strings.TrimSpace(string(exit.Stderr))
+		switch {
+		case stderr == "fatal: not a git repository (or any of the parent directories): .git":
+			return revParseResult{notRepo: true}
+		case strings.HasPrefix(stderr, "fatal: not a git repository (or any parent up to mount point "):
+			return revParseResult{notRepo: true, notRepoErr: errNotGitRepositoryMountBoundary}
+		default:
+			t.Fatalf("git rev-parse in %s: %v\n%s", dir, err, stderr)
+		}
 	}
 	lines := strings.Split(strings.TrimSpace(string(out)), "\n")
 	if len(lines) != 3 {
@@ -153,8 +167,9 @@ func repoWithRawConfig(t *testing.T, env []string, config string) string {
 const plainRepoConfig = "[core]\n\trepositoryformatversion = 0\n\tfilemode = true\n\tbare = false\n\tlogallrefupdates = true\n"
 
 // TestDiscoverGitFromMatchesRevParse is the equivalence contract: wherever
-// in-process discovery answers, its answer is byte-for-byte what `git
-// rev-parse --git-dir --git-common-dir --show-toplevel` prints there.
+// in-process discovery answers, its paths match `git rev-parse --git-dir
+// --git-common-dir --show-toplevel` byte for byte, or it reports the same
+// reason why discovery stopped without finding a repository.
 func TestDiscoverGitFromMatchesRevParse(t *testing.T) {
 	f := newDiscoveryFixture(t)
 	for _, tc := range []struct{ name, dir string }{
@@ -184,7 +199,8 @@ func TestDiscoverGitFromMatchesRevParse(t *testing.T) {
 				t.Fatalf("discoverGitFrom(%s) declined; want an in-process answer", tc.dir)
 			}
 			if want := gitRevParse(t, f.env, tc.dir); got != want {
-				t.Fatalf("discoverGitFrom(%s) = %+v, git rev-parse = %+v", tc.dir, got, want)
+				t.Fatalf("discoverGitFrom(%s) = %+v (reason: %v), git rev-parse = %+v (reason: %v)",
+					tc.dir, got, got.notRepoErr, want, want.notRepoErr)
 			}
 			assertSameAsGit(t, f.env, tc.dir)
 		})
