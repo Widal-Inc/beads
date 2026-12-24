@@ -1261,25 +1261,36 @@ func TestForkFullCoverageGate(t *testing.T) {
 	if job.If != forkFullIf || job.RunsOn != "ubuntu-24.04" || job.ContinueOnError || job.Strategy.FailFast || !slices.Equal(job.Strategy.Matrix.Target, wantCells) || !reflect.DeepEqual(job.Permissions, map[string]any{"contents": "read"}) {
 		t.Fatalf("fork qualification job does not require every hosted lane: %+v", job)
 	}
-	if len(job.Steps) != 6 {
+	if len(job.Steps) != 7 {
 		t.Fatal("fork qualification commands drifted")
 	}
-	for _, step := range job.Steps[:5] {
+	for _, step := range job.Steps[:6] {
 		if step.If != "" || step.ContinueOnError != nil {
 			t.Fatalf("fork qualification can skip or ignore a step: %+v", step)
+		}
+	}
+	// The harness step runs the fork's own Python tests and the renderer's
+	// byte check on every leg, before the slow lane starts.
+	harness := job.Steps[2]
+	if harness.Name != "Run the fork CI harness tests" || !strings.Contains(harness.Run, "render_native.py | cmp - .github/workflows/native-ci.yml") {
+		t.Fatalf("fork harness step drifted: %+v", harness)
+	}
+	for _, py := range []string{".github/fork-ci/test_full.py", ".github/hosted-trial/test_native.py", ".github/hosted-trial/test_native_selection.py", ".github/hosted-trial/test_trial.py", ".github/hosted-trial/test_coverage_review.py"} {
+		if !strings.Contains(harness.Run, py) {
+			t.Fatalf("fork harness step does not run %s", py)
 		}
 	}
 	if !reflect.DeepEqual(job.Steps[0].With, map[string]string{
 		"persist-credentials": "false", "ref": "${{ github.sha }}", "fetch-depth": "2",
 	}) ||
 		job.Steps[1].Run != "python3 -B .github/fork-ci/full.py preflight" ||
-		job.Steps[2].Run != "bash .github/hosted-trial/setup.sh --fork-full" ||
-		job.Steps[3].Run != `python3 -B .github/fork-ci/full.py execute "$LANE"` || job.Steps[3].Env["LANE"] != "${{ matrix.target }}" ||
-		job.Steps[4].Uses != "actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a" || job.Steps[4].With["if-no-files-found"] != "error" {
+		job.Steps[3].Run != "bash .github/hosted-trial/setup.sh --fork-full" ||
+		job.Steps[4].Run != `python3 -B .github/fork-ci/full.py execute "$LANE"` || job.Steps[4].Env["LANE"] != "${{ matrix.target }}" ||
+		job.Steps[5].Uses != "actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a" || job.Steps[5].With["if-no-files-found"] != "error" {
 		t.Fatal("fork qualification commands drifted")
 	}
-	diagnostic := job.Steps[5]
-	if diagnostic.If != "${{ failure() }}" || diagnostic.ContinueOnError != nil || diagnostic.Uses != job.Steps[4].Uses || diagnostic.With["path"] != "${{ runner.temp }}/fork-full/failure" || diagnostic.With["if-no-files-found"] != "warn" {
+	diagnostic := job.Steps[6]
+	if diagnostic.If != "${{ failure() }}" || diagnostic.ContinueOnError != nil || diagnostic.Uses != job.Steps[5].Uses || diagnostic.With["path"] != "${{ runner.temp }}/fork-full/failure" || diagnostic.With["if-no-files-found"] != "warn" {
 		t.Fatal("fork failure evidence step drifted")
 	}
 	gate := pr.job(t, "ci-gate")

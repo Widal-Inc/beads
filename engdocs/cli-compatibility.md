@@ -5,6 +5,60 @@ sections distinguish Beads 1.4.0 from changes on `main`.
 For a released binary, start with the [release notes](https://github.com/gastownhall/beads/releases)
 and the [CLI reference](https://beads.gascity.com/cli-reference/index).
 
+## The user docs and the fork's build
+
+The published user docs and the README describe the Beads 1.4.0 release (the
+pin in `docs/cli-docs.pin`), because upstream's docs refresh was built from
+that tag. The Widal fork's `bd` is different code: `cmd/bd/version.go` reports
+1.3.4 and the tree is upstream `main` plus the fork's patches, so it is not the
+1.4.0 release. The banner, the README and the docs home page say so, and
+`TestDocsReleaseLabels` still requires the exact 1.4.0 label, so the wording
+around the label carries the fork note.
+
+The refresh also removed prose about behavior that exists on `main` and in the
+fork's build but not in 1.4.0. We put back the parts that the binary or the
+CHANGELOG points readers to, or that a reader could not do without, each
+marked as available after 1.3.4:
+
+- `docs/recovery/init-safety.md`: the `init-adoption-refused` and
+  `init-repoint` sections that `bd init` and `bd help init-safety` print.
+- `docs/reference/json-schema.md`: the `bd show --head --json` contract.
+- `docs/multi-agent/routing.md`: the "prefix is not among this store's
+  prefixes" hint, the proxied-server `bd mol bond` rule and how `bd repo add`
+  stores a path.
+- `docs/reference/configuration.md` and `docs/reference/troubleshooting.md`:
+  the `hooks.manage` and `gitignore.manage` settings, how a workspace without
+  `metadata.json` picks its database, and `bd doctor --check=export`.
+
+The remaining 1.4.0 pages were not checked line by line against this build. A
+page may describe 1.4.0 behavior that the fork's `bd` lacks (the
+default of `backup.enabled`, the audit sidecar's `claimed`
+entries, a flag column in the configuration table), and a command's flags and
+output may differ. `bd help <command>` and `bd <command> --help` come from the
+binary you run, so they are the authority; treat the user docs as the 1.4.0
+description they say they are. When the fork next rebases onto a release, the
+docs, the pin and the version move together.
+
+Four smaller points about the refreshed docs were decided and left, because
+they are upstream's text and the fork follows upstream's docs until its next
+rebase:
+
+- The user docs teach `bd migrate schema --force` for a shared or proxied
+  database. That is how 1.4.0 is documented, and the fork's binary accepts it.
+  Whether upstream's rule against recommending the flag should apply to those
+  pages is upstream's call; open the question there, not here.
+- Two links use anchors that the docs build, not this repository's checks,
+  resolves: `/architecture/dolt#maintenance-%E2%80%94-bd-prune-and-bd-purge`
+  in `docs/getting-started/tour.md` and
+  `/getting-started/upgrading#one-beads/-db-file-sealed-sqlite-bridge` in
+  `docs/recovery/legacy-upgrades.md`. Open the rendered pages to check them
+  after the next docs publish; the local link check cannot.
+- `AGENTS.md` points to "the shared agent-skills repository" without a link.
+  That is upstream's wording and this repository does not name the address.
+- The `beads-docs` skill lost its three `references/*.md` files in the same
+  refresh, and its `SKILL.md` no longer refers to them. We keep the refreshed
+  skill.
+
 ## Memory keys and date filters
 
 `bd remember some-key` recalls an exact key, including long and dotted ones

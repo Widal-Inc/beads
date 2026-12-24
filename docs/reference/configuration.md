@@ -25,22 +25,31 @@ Dolt is the only storage backend. Embedded mode (the default) stores data at `.b
 `config.yaml` is searched in this order, with later files overriding earlier ones:
 
 1. `~/.beads/config.yaml` (legacy user-level, lowest priority)
-2. The native user file. In 1.4.0 this is `$XDG_CONFIG_HOME/bd/config.yaml` on Linux when set, `~/Library/Application Support/bd/config.yaml` on macOS or `%AppData%\bd\config.yaml` on Windows.
+2. The native user file. In builds from `main` after 1.3.4 (not in 1.4.0) this is `$XDG_CONFIG_HOME/bd/config.yaml` on Linux and macOS when `XDG_CONFIG_HOME` is set, `%AppData%\bd\config.yaml` on Windows (with `XDG_CONFIG_HOME` unset on Linux or macOS this is the next entry). In 1.4.0 and earlier it is `$XDG_CONFIG_HOME/bd/config.yaml` on Linux when set, `~/Library/Application Support/bd/config.yaml` on macOS or `%AppData%\bd\config.yaml` on Windows.
 3. `~/.config/bd/config.yaml` (user-level; this exact path is checked even on platforms whose native user-config directory differs)
 4. `<repo>/.beads/config.yaml` (project-level, walked up from the current directory)
 5. `$BEADS_DIR/config.yaml` (highest priority, when `BEADS_DIR` points at a different workspace)
 
 A `config.local.yaml` next to the project `config.yaml` is also merged in last for machine-specific overrides that should not be committed.
 
+In builds from `main` after 1.3.4 (not in 1.4.0), on macOS, bd no longer reads `~/Library/Application Support/bd/config.yaml` or the global `~/Library/Application Support/beads/PRIME.md`: probing that folder can raise a macOS privacy prompt (GH#8113). The macOS user config directory is now `$XDG_CONFIG_HOME` when set, otherwise `~/.config`, for both `bd/config.yaml` and `beads/PRIME.md`. Move any settings in the old file to `bd/config.yaml`, and PRIME.md to `beads/PRIME.md`, in that directory; `bd doctor` lists the settings that differ and prints the commands. Apart from `bd doctor`, bd reads the old config only when the new one has no `metrics.disabled` (normally once, after upgrading). It then carries the metrics settings (`metrics.disabled`, `metrics.endpoint`, `metrics.notice_shown`) into the new config, keeping any value the new config already sets, and in the same write the per-machine settings `bd config set` writes there: `node_id` unless the new config sets it or `bd config unset` removed it, and `mail.delegate` and `dolt.remotesapi-port` only when bd creates the new config (bd read those two from `~/.config/bd/config.yaml` alone whenever it existed). When bd never reads the old file (`BD_DISABLE_METRICS` or `DO_NOT_TRACK` turns metrics off, the new config already has `metrics.disabled`, or one of the cases below keeps bd out of the old folder), nothing is carried; without `node_id`, the guard that keeps `bd reclaim` from reverting leases another replica granted is off. If the old file cannot be read or parsed, nothing is carried and metrics are left off. If the new config cannot be written, bd leaves the old folder alone and metrics stay off on macOS until the user config sets `metrics.disabled` or `BD_DISABLE_METRICS` is set (`BD_DISABLE_METRICS` set to `0`, `false` or empty turns metrics on). Metrics on macOS also stay off, silently, when the user config has a commented-out `metrics` block, unparseable YAML, a top level that is not a mapping (for example a file holding only `---`), a `metrics` key that is not a section, a dangling symlink or a non-bool `metrics.disabled`; `bd metrics on` or `bd metrics off` settles it (first fix unparseable YAML, a non-mapping top level or a non-section `metrics` key, and create the target folder of a dangling symlink). On macOS bd leaves a `.lock` file named after the user config (`config.yaml.lock`), or after its target when the config is a symlink to an existing file. Paths are unchanged on Linux and Windows.
+
 ### Missing `metadata.json`
 
-In 1.4.0, a missing `.beads/metadata.json` can cause Beads to open an
+In 1.4.0 and earlier, a missing `.beads/metadata.json` can cause Beads to open an
 empty database named `beads` even when the original database is still in
 `.beads/embeddeddolt/`. Stop writes, preserve the whole workspace and
 restore the file from a known-good copy of the same project. Verify the
 database name and [server selection](/recovery/legacy-upgrades#check-the-server-selection)
 before checking a familiar issue ID. Keep any changes made in the other
 database until you reconcile them.
+
+In builds from `main` after 1.3.4 (not in 1.4.0), `.beads/metadata.json` names the workspace's Dolt database. Your issues live in that database; `.beads/issues.jsonl` is only an export of them and never stands in for it. If `metadata.json` is missing from an embedded workspace, bd does not fall back to a new, empty database beside the ones the workspace already holds:
+
+- With exactly one database under `.beads/embeddeddolt/`, bd uses it and names it on stderr.
+- With several, bd refuses to pick one: the command fails before opening any database, lists the candidates, and suggests restoring `metadata.json` or naming the database for the command with `BEADS_DOLT_SERVER_DATABASE=<name> bd ...`.
+- When the workspace holds databases, `BEADS_DOLT_SERVER_DATABASE` must name one of them; a name that matches none is refused rather than created.
+- With none, bd opens the default database, `beads`, or the one `BEADS_DOLT_SERVER_DATABASE` names.
 
 ## Precedence
 
@@ -105,7 +114,9 @@ The full namespaces routed to YAML are:
 
 Plus these individual keys:
 
-`json`, `db`, `actor`, `identity`, `no-push`, `no-git-ops`, `agent.profile`, `create.require-description`, `import.auto`, `import.path`, `prime.max-memories`, `prime.max-memory-chars`, `prime.disabled`, `memories.budget-chars`, and the secret keys `github.token`, `gitlab.token`, `jira.api_token`, `ado.pat`, `linear.api_key`, `linear.oauth_client_id`, `linear.oauth_client_secret`, `notion.token`.
+`json`, `db`, `actor`, `identity`, `no-push`, `no-git-ops`, `hooks.manage`, `gitignore.manage`, `agent.profile`, `create.require-description`, `import.auto`, `import.path`, `prime.max-memories`, `prime.max-memory-chars`, `prime.disabled`, `memories.budget-chars`, and the secret keys `github.token`, `gitlab.token`, `jira.api_token`, `ado.pat`, `linear.api_key`, `linear.oauth_client_id`, `linear.oauth_client_secret`, `notion.token`.
+
+In builds from `main` after 1.3.4 (not in 1.4.0), `no-db` is obsolete: the JSONL-only mode it selected is gone, and issues always live in the Dolt database. `bd config set no-db` is refused; an old `no-db: true` in any `config.yaml` or `config.local.yaml` (or `BD_NO_DB=true`) is ignored with a warning on stderr. `bd config unset no-db` removes it from the workspace's own `config.yaml`; delete an entry in a user-level `config.yaml` or in `config.local.yaml` (see [Configuration Locations](#configuration-locations)) by hand.
 
 Any key whose name contains `api_key`, `api-key`, `secret`, `token`, or `password` is treated as a secret: it is refused on git-tracked `config.yaml` files unless you pass `--force-git-tracked`. Prefer exporting the value as an environment variable instead (e.g. `LINEAR_API_KEY`).
 
@@ -141,6 +152,8 @@ Any key whose name contains `api_key`, `api-key`, `secret`, `token`, or `passwor
 | `validation.on-sync` | — | `BD_VALIDATION_ON_SYNC` | `none` | Template validation before sync |
 | `validation.metadata.mode` | — | — | `none` | Metadata schema validation |
 | `hierarchy.max-depth` | — | — | `3` | Max hierarchical ID nesting depth |
+| `hooks.manage` | — | `BD_HOOKS_MANAGE` | `true` | In builds from `main` after 1.3.4 (not in 1.4.0): when `false`, bd never installs, reinstalls, injects into or migrates git hooks in this repository (see [below](#repositories-that-manage-their-own-hooks-or-gitignore)) |
+| `gitignore.manage` | — | `BD_GITIGNORE_MANAGE` | `true` | In builds from `main` after 1.3.4 (not in 1.4.0): when `false`, bd never creates, appends to or rewrites `.beads/.gitignore`, and never adds its patterns to the project `.gitignore` (see [below](#repositories-that-manage-their-own-hooks-or-gitignore)) |
 | `backup.enabled` | — | `BD_BACKUP_ENABLED` | Auto (see below) | Enable periodic Dolt-native backup to `.beads/backup/` (see [below](#auto-backup)) |
 | `backup.interval` | — | `BD_BACKUP_INTERVAL` | `15m` | Minimum time between auto-backups |
 | `backup.git-push` | — | — | `false` | Auto-push backup repo |
@@ -169,6 +182,60 @@ Any key whose name contains `api_key`, `api-key`, `secret`, `token`, or `passwor
 | `output.title-length` | — | — | `255` | Title display in feedback (`0` hides); see routing note below |
 | `ai.model` | — | `BD_AI_MODEL` | `claude-haiku-4-5-20251001` | Default AI model |
 | `agents.file` | — | — | `AGENTS.md` | Agents instruction filename; see routing note below |
+
+### Repositories that manage their own hooks or .gitignore
+
+In builds from `main` after 1.3.4 (not in 1.4.0), a repository that runs its own hook manager, or keeps its own `.beads/.gitignore`,
+can tell bd to keep its hands off both. Commit the setting in `.beads/config.yaml`
+so every clone agrees:
+
+```bash
+bd config set hooks.manage false
+bd config set gitignore.manage false
+```
+
+```yaml
+hooks:
+  manage: false
+gitignore:
+  manage: false
+```
+
+With `hooks.manage: false`:
+
+- `bd hooks install` and `bd migrate hooks --apply` refuse with an error that
+  names where the key is set and how to undo it there, and exit non-zero.
+  `bd migrate hooks` checks the repository whose hooks it would rewrite, from
+  any of its subdirectories, as well as the workspace it runs in.
+- `bd init` and `bd config apply` skip hook installation with one informational
+  line; `bd config drift` reports the hooks check as skipped, not as drift.
+- `bd doctor` reports the Git Hooks and Git Hooks Dolt Compatibility checks as
+  "Not managed by bd (hooks.manage=false)" with status ok, reports no pending
+  hook migration, and `bd doctor --fix` leaves the hooks alone, so a legacy
+  inline bd hook the compatibility check would flag is yours to fix.
+  `bd doctor --check-health` and `bd info` stop reporting hooks.
+- `bd hooks uninstall` and `bd hooks run` are unchanged, and `bd doctor --fix`
+  still clears a `core.hooksPath` left pointing at a missing bd hooks directory.
+
+With `gitignore.manage: false`, `bd init`, `bd bootstrap`, `bd connect` and
+`bd doctor --fix` leave `.beads/.gitignore` and the project `.gitignore`
+byte-for-byte as they are (the `bd init --stealth` and `bd doctor --fix` removal
+of bd's section from the project `.gitignore` included). Your own ignore rules
+must then keep the database and the machine-local files under `.beads` out of
+git: `bd init` commits only its own files there (`config.yaml`,
+`metadata.json`, `README.md` and `hooks/`), and `bd doctor` warns, with no fix,
+while `.beads/.gitignore` is missing or lacks a pattern bd requires. It reports
+the Project Gitignore check as not managed. The key does not cover
+`.git/info/exclude`, which `bd init --stealth` and fork protection still update,
+or the `.gitignore` entry `bd worktree create` adds for the worktree it creates.
+
+Unlike `doctor.suppress.*`, which only hides a `bd doctor` warning and lives in
+the database, these keys stop the writes themselves. bd reads them in this
+order: `BD_HOOKS_MANAGE` or `BD_GITIGNORE_MANAGE`, the workspace's
+`config.local.yaml` and `config.yaml`, then your user-level `config.yaml`. A
+user-level `false` applies to every repository you run bd in, including the one
+a `bd init` creates. Any value other than `true` or `false` is refused by
+`bd config set` and read as the default, `true`.
 
 <Warning>
 **JSONL export is opt-in**
@@ -205,8 +272,18 @@ beads paths does not refresh the export.
 Refresh the file with `bd export -o .beads/issues.jsonl` or use the
 path in `export.path`. `bd doctor --check=export` is unavailable in 1.4.0.
 
-The export file is not a database backup: for recovery, use `bd backup`
-with the `init` and `sync` subcommands (see [Dolt History, Backup, and Push](#dolt-history-backup-and-push)).
+Builds from `main` after 1.3.4, including this fork's, do implement it: run
+`bd doctor --check=export` to detect a stale file before you refresh it. It is
+the missing-ID staleness detector: it exits 0 with a warning when an in-scope
+store issue ID is absent from the export file, and names
+`bd export -o <resolved-path>` as the refresh action, where the path is the
+file auto-export writes, including a custom `export.path`. It reports ID
+coverage only, not full record content equality and not backup validity. Bare
+`bd doctor` and `bd doctor --check=artifacts` do not perform this coverage
+check.
+
+The export file is not a database backup: for recovery, use `bd backup` and
+`bd dolt push` / `bd dolt pull` (see [Dolt History, Backup, and Push](#dolt-history-backup-and-push)).
 
 Routing note: `output.title-length` and `agents.file` are functionally tool-level settings, but `bd config set` writes them to the Dolt database. They are typically read from `config.yaml` when set there directly.
 
@@ -580,7 +657,7 @@ Selected commonly-used variables:
 | `BEADS_GATE_WAIT_TIMEOUT` | How long an ordinary bd command waits while a maintenance operation (`bd init`, backup restore, migrate, bootstrap — on the same workspace, or on any project sharing the server in shared-server mode) holds or is queued for the workspace gate, before failing (default `30s`; accepts durations like `1m` or bare seconds like `90`; `0` fails immediately, for scripts that want the old fail-fast behavior). Queued maintenance operations run one after another and a waiting command waits for all of them; a queued one only delays a command, never fails it, and stops queueing others after 10s if it cannot get in. Git hooks always fail fast |
 | `BEADS_MIGRATION_WATCHDOG_INTERVAL` | Interval between soft WARN lines while a schema migration's SQL keeps running (default `5m`; accepts durations like `10m` or bare seconds like `90`). Observability only — it never aborts a migration |
 | `BEADS_DOLT_SERVER_MODE`, `BEADS_DOLT_SHARED_SERVER`, `BEADS_DOLT_DATA_DIR`, `BEADS_DOLT_PORT`, ... | Embedded/server Dolt overrides |
-| `BEADS_DOLT_SERVER_DATABASE` | Override the database name. Check the [workspace metadata](#missing-metadata-json) first. |
+| `BEADS_DOLT_SERVER_DATABASE` | Override the database name. Check the [workspace metadata](#missing-metadatajson) first. |
 | `BEADS_DOLT_BIN` | Pin the exact external `dolt` CLI binary managed proxied-server mode spawns, overriding PATH lookup (highest precedence; an explicit path that fails validation is an error, not a silent fallback to PATH). On Windows the executable extension may be omitted — `C:\tools\dolt` finds `C:\tools\dolt.exe` via PATHEXT, though a file at the exact spelled path wins if both exist. The binary must be dolt 2.6.0 or newer; an older one is refused |
 
 Integration secrets follow tracker-specific conventions: `LINEAR_API_KEY`, `GITHUB_TOKEN`, `GITLAB_TOKEN`, `JIRA_API_TOKEN`, `AZURE_DEVOPS_PAT`, `NOTION_TOKEN`, `ANTHROPIC_API_KEY`. These are preferred over storing the value in `config.yaml` for git-tracked projects.

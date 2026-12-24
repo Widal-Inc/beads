@@ -31,7 +31,7 @@ func BenchmarkParentListing(b *testing.B) {
 					issues = append(issues, fmt.Sprintf("('bench-%d','sample','','','','','open',2,'task')", n))
 					if n > 0 {
 						parent := "bench-0"
-						if n > 8 {
+						if n > 9 {
 							parent = "bench-9"
 						}
 						deps = append(deps, fmt.Sprintf("(UUID(),'bench-%d','%s','parent-child','bench')", n, parent))

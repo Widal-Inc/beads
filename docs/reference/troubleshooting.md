@@ -89,10 +89,24 @@ BEADS_DIR=/path/to/.beads bd list
 
 ### Missing metadata.json: bd refuses to open, or picked the wrong database
 
-In 1.4.0, losing `.beads/metadata.json` can make Beads open a new,
-empty database named `beads` beside your original. Preserve both.
-[Restore the metadata](/reference/configuration#missing-metadata-json)
-from a known-good copy before opening the workspace again.
+In builds from `main` after 1.3.4 (not in 1.4.0), an embedded workspace without
+`.beads/metadata.json` selects its database as described in
+[Configuration](/reference/configuration#missing-metadatajson): it uses the
+sole existing database, honors `BEADS_DOLT_SERVER_DATABASE`, and refuses when
+several databases exist and none is selected. The selection itself renames no
+database directory and writes no `metadata.json`.
+
+```bash
+# Restore the metadata from a known-good copy: a backup, or a recent
+# version if the workspace keeps the file in version control
+git checkout <good-rev> -- .beads/metadata.json
+
+# Or select one of the existing databases explicitly
+BEADS_DOLT_SERVER_DATABASE=<name> bd list
+```
+
+Do not run `bd init` over the existing databases: the refusal is a safety
+stop, and reinitializing cannot recover which database the workspace meant.
 
 ### Database locked
 

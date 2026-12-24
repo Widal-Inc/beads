@@ -3,7 +3,7 @@
   "theme": "linden",
   "name": "Beads Documentation",
   "banner": {
-    "content": "These docs and the CLI reference cover [Beads 1.4.0](https://github.com/gastownhall/beads/releases/tag/v1.4.0), the latest stable release. [Upgrade guide](/getting-started/upgrading)",
+    "content": "These docs and the CLI reference cover [Beads 1.4.0](https://github.com/gastownhall/beads/releases/tag/v1.4.0), upstream's latest stable release. This fork's `bd` reports 1.3.4 and is upstream `main` plus patches, so `bd help` is authoritative for the binary you run. [Upgrade guide](/getting-started/upgrading)",
     "dismissible": false,
     "type": "info"
   },

@@ -5,7 +5,7 @@ description: Dependency-aware, Dolt-backed issue tracker built for AI coding age
 
 **Beads** (`bd`) is a Dolt-powered issue tracker designed for AI-supervised coding workflows.
 
-These docs are for the [Beads 1.4.0](https://github.com/gastownhall/beads/releases/tag/v1.4.0) release. [Back up before upgrading](/getting-started/upgrading). The migration is one-way, and 1.4.0 refuses even issue reads and exports on a 1.3.x database until you consent. After migrating, [repair blocked flags](/getting-started/upgrading#repair-blocked-flags-after-migrating).
+These docs are for the [Beads 1.4.0](https://github.com/gastownhall/beads/releases/tag/v1.4.0) release, upstream's latest stable release. The `bd` built from this fork reports version 1.3.4 and is upstream `main` plus the fork's patches, so some pages describe 1.4.0 behavior that this build lacks, and it has `main`-only behavior that the 1.4.0 pages leave out (`bd help` is authoritative for the binary you run). [Back up before upgrading](/getting-started/upgrading). The migration is one-way, and 1.4.0 refuses even issue reads and exports on a 1.3.x database until you consent. After migrating, [repair blocked flags](/getting-started/upgrading#repair-blocked-flags-after-migrating).
 
 ## Why Beads?
 

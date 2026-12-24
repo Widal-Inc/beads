@@ -1014,6 +1014,15 @@ func TestBazelRetiredLanesCannotBeNarrowed(t *testing.T) {
 			[]string{"$(rootpath :versioncontrolops_test)"},
 			map[string]string{"BEADS_TEST_DOLT_SERVER": "local", "BEADS_TEST_REQUIRE_DOLT_CONTAINER": "1"},
 		},
+		// No legacy job's either: the schema package's one test that needs a
+		// real Dolt (the aliased-UPDATE-join rewrites of migrations 0003 and
+		// 0011), which skips under BEADS_TEST_SKIP=dolt in every other lane, on
+		// a required local dolt sql-server. The 13m Go timeout fires (with a
+		// goroutine dump) before the large size's 900s limit.
+		"//internal/storage/schema:schema_dolt_test": {
+			[]string{"$(rootpath :schema_test)", "-test.run=^TestIgnoredWispReplay$$", "-test.timeout=13m"},
+			map[string]string{"BEADS_TEST_DOLT_SERVER": "local", "BEADS_TEST_REQUIRE_DOLT_CONTAINER": "1"},
+		},
 		// No legacy job's either: the fixtures package's integration tests,
 		// which need a Dolt server and so skip in every other lane, on a
 		// required local dolt sql-server (only the small tests: the 10K and

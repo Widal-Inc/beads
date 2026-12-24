@@ -60,7 +60,7 @@ const bazelDoltIntTestStepTimeout = 25
 // --gate-tier or a second --tier/--check cannot sneak past a Contains check
 // (argparse and dict() would otherwise just let the last value silently
 // win, un-gating or re-gating a tier).
-const bazelDoltIntClassifyRun = `python3 tools/bazel/classify_tier_results.py --bep "$RUNNER_TEMP/bazel-bep.json" --rc "$TEST_RC" --tier server-storage=//internal/storage/dolt:dolt_server_full_test,//internal/storage/dolt:dolt_server_conformance_test,//internal/storage/versioncontrolops:versioncontrolops_dolt_test,//internal/testutil/fixtures:fixtures_dolt_test --tier cmd-dolt=//cmd/bd:bd_dolt_server_test,//tests/regression:regression_test --gate-tier server-storage --check "server-storage=$CHECK_SS_OUTCOME" --check "cmd-dolt=$CHECK_CD_OUTCOME" --github-output "$GITHUB_OUTPUT"`
+const bazelDoltIntClassifyRun = `python3 tools/bazel/classify_tier_results.py --bep "$RUNNER_TEMP/bazel-bep.json" --rc "$TEST_RC" --tier server-storage=//internal/storage/dolt:dolt_server_full_test,//internal/storage/dolt:dolt_server_conformance_test,//internal/storage/schema:schema_dolt_test,//internal/storage/versioncontrolops:versioncontrolops_dolt_test,//internal/testutil/fixtures:fixtures_dolt_test --tier cmd-dolt=//cmd/bd:bd_dolt_server_test,//tests/regression:regression_test --gate-tier server-storage --check "server-storage=$CHECK_SS_OUTCOME" --check "cmd-dolt=$CHECK_CD_OUTCOME" --github-output "$GITHUB_OUTPUT"`
 
 // bazelDoltIntTestRun: the union's `bazel test` step body, exactly. Unlike
 // the retired tiers' (bazelTierTestRun), it captures rc as a step output (no
@@ -80,12 +80,13 @@ echo "rc=$rc" >> "$GITHUB_OUTPUT"
 exit "$rc"`
 
 // bazelDoltIntJobs is the union's own --jobs: remote exec's 64 plus
-// //internal/testutil/fixtures:fixtures_dolt_test, the one-wave budget
+// //internal/testutil/fixtures:fixtures_dolt_test and
+// //internal/storage/schema:schema_dolt_test, the one-wave budget
 // TestBazelDoltIntFitsTheJobsBudget holds the union to. It is the union's only
 // line that is not a member's (the closed #7542 pattern, as dolt-race's): the
 // members run their tiers alone, inside remote exec's 64, and --jobs is in no
 // action key, so the members' test actions stay byte-identical.
-const bazelDoltIntJobs = 65
+const bazelDoltIntJobs = 66
 
 // bazelDoltIntNonMemberLines are the lines --config=dolt-int carries that no
 // member does; TestBazelDoltIntConfigIsMemberUnion requires each exactly once
@@ -319,6 +320,7 @@ func TestBazelDoltIntIsGated(t *testing.T) {
 		"check-ss": {"Every target and shard ran tests (server-storage)", []string{
 			"//internal/storage/dolt:dolt_server_full_test",
 			"//internal/storage/dolt:dolt_server_conformance_test",
+			"//internal/storage/schema:schema_dolt_test",
 			"//internal/storage/versioncontrolops:versioncontrolops_dolt_test",
 			"//internal/testutil/fixtures:fixtures_dolt_test",
 		}},
@@ -558,15 +560,17 @@ func TestCheckTestcasesUnitTests(t *testing.T) {
 	}
 }
 
-// bazelDoltIntTestActions: the union's test actions, 19 server-storage + 46
+// bazelDoltIntTestActions: the union's test actions, 20 server-storage + 46
 // cmd-dolt (63 when item 5 A2 aquery-verified them; 64 since
 // versioncontrolops_dolt_test joined server-storage, because dolt-race had
 // no room for it; 65 since fixtures_dolt_test, which runs the fixtures
-// package's Dolt tests that every other lane skips). That is exactly the
-// union's --jobs=65 (bazelDoltIntJobs), so the union has no headroom: any new
-// test action in either tier would make 66 and needs a --jobs or shard-count
+// package's Dolt tests that every other lane skips; 66 since
+// schema_dolt_test, which runs TestIgnoredWispReplay, the schema package's one
+// test against a real Dolt, which no other lane ran). That is exactly the
+// union's --jobs=66 (bazelDoltIntJobs), so the union has no headroom: any new
+// test action in either tier would make 67 and needs a --jobs or shard-count
 // change first.
-const bazelDoltIntTestActions = 65
+const bazelDoltIntTestActions = 66
 
 // TestBazelDoltIntFitsTheJobsBudget pins the one-wave rule (closed PR #7542,
 // carried from dolt-race: see TestBazelDoltRaceFitsTheJobsBudget's own

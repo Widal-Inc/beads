@@ -8,8 +8,25 @@ upload has the same problem.
 current collector record**. No such collector or evidence channel exists
 here. No workflow calls the verifier. Even exit zero conveys no CI result,
 release permission or equivalence decision. Keep the trial dormant and
-retain every existing check, including BAZEL_REMOTE, the native jobs and
-PR Risk. This review covers only the trial's same-fork PR route.
+retain every existing check, including BAZEL_REMOTE and FORK_FULL, the native
+jobs and PR Risk. This review covers only the trial's same-fork PR route.
+
+## What the gate trusts
+
+On a same-repository pull request of this fork the PR gate does not ask for
+remote execution. `pr.yml` swaps `BAZEL_REMOTE` for `FORK_FULL`, the result of
+the nine `fork-full` cells, each of which runs one lane under a fresh private
+Bazel and has `.github/fork-ci/full.py` and `verify.py` check the build event
+stream, the executed shards and the case inventory. That is the same kind of
+trust as the receipts above, not an authenticated record: `pull_request` runs
+`pr.yml`, `full.py`, `verify.py` and `plan.json` from the pull request's own
+merge ref, so an author who changes the verifier and the plan together can
+make the cells pass. The controls are the review of every change under
+`.github/fork-ci`, `.github/hosted-trial` and `.github/workflows` (the
+refinery's fresh full-diff review before a merge) and the harness tests that
+the `fork-full` job runs, not a protected collector. `.github/CODEOWNERS`
+names only upstream's teams, which do not exist in this organization, so it
+does not route these paths to a reviewer here.
 
 ## Reproduce offline
 
@@ -101,7 +118,7 @@ following outside PR control.
 
 ## Coverage and remaining gaps
 
-The verifier checks all ten planned partitions (733 test actions).
+The verifier checks all ten planned partitions (734 test actions).
 Embedded combines cmd, store, HTTP and backend. Integration excludes bd_test
 only with cmd-dolt present. Proxied includes all three managed-local shards.
 Doltserver plus proxied and server-storage plus cmd-dolt cover the two

@@ -505,6 +505,15 @@ sh_test(
     tags = ["embedded"],
 )
 
+# The docsync guard TestRootMetadataIndexEntryPointsUseTheScope parses these
+# files; it pins which functions must use the root-metadata index scope.
+exports_files(
+    [
+        "store.go",
+    ],
+    visibility = ["//test/docsync:__pkg__"],
+)
+
 # --- begin go_srcs (managed by tools/bazel/go_srcs.py; run `make bazel-sync`) ---
 
 filegroup(

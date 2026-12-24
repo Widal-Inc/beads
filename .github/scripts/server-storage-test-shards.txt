@@ -17,6 +17,11 @@
 # would hash into shard 6, which already takes about the whole 15m test timeout
 # under load (907s on rbe-west on 2026-10-28), so it is pinned to shard 16, the
 # lightest (250-420s in the same run).
+# TestCreateBatchFastPathsMatchPerRow_Dolt takes about 190s (191s on a slow hosted
+# runner) and is not parallel. Left to the hash it lands in shard 13, always the
+# slowest shard, which stopped at the 15m timeout on a slow runner (906.7s, run
+# 51571013328 attempt 1). It is pinned to shard 8, the lightest in the hosted
+# logs of that run and of its green rerun (251s and 259s at their longest).
 # Every other discovered test (the bulk of the 1126) is not listed here and
 # falls through to server-storage-test-shard.sh's hash(name) % total
 # fallback, the same mechanism the embedded manifest uses for its unlisted
@@ -32,6 +37,7 @@
 16 6 TestCreateGuard_ExistingDB_WithData
 16 7 TestCreateGuard_MissingDB_CreateIfMissing
 16 8 TestCreateGuard_MissingDB_DefaultConfig
+16 8 TestCreateBatchFastPathsMatchPerRow_Dolt
 16 9 TestCreateGuard_ReadOnly_MissingDB
 16 10 TestCreateGuard_UnderscoreBothExist
 16 11 TestCreateGuard_UnderscoreInName

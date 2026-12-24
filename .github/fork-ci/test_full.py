@@ -152,15 +152,21 @@ class ForkCoverage(unittest.TestCase):
         self.assertEqual(JOB["runs-on"], "ubuntu-24.04")
         self.assertEqual(JOB["steps"][0]["with"], {
             "persist-credentials": False, "ref": "${{ github.sha }}", "fetch-depth": 2})
-        self.assertEqual(JOB["steps"][2]["run"], "bash .github/hosted-trial/setup.sh --fork-full")
+        self.assertEqual(JOB["steps"][2]["name"], "Run the fork CI harness tests")
+        self.assertIn("render_native.py", JOB["steps"][2]["run"])
+        for harness_test in ("fork-ci/test_full.py", "hosted-trial/test_native.py",
+                             "hosted-trial/test_native_selection.py", "hosted-trial/test_trial.py",
+                             "hosted-trial/test_coverage_review.py"):
+            self.assertIn(f".github/{harness_test}", JOB["steps"][2]["run"])
+        self.assertEqual(JOB["steps"][3]["run"], "bash .github/hosted-trial/setup.sh --fork-full")
         self.assertIn("fork-full", FLOW["jobs"]["ci-gate"]["needs"])
         self.assertEqual(GATE["env"]["FORK_FULL"], "${{ needs.fork-full.result }}")
-        self.assertEqual(len(JOB["steps"]), 6)
-        self.assertTrue(all("if" not in step and "continue-on-error" not in step for step in JOB["steps"][:5]))
-        diagnostic = JOB["steps"][5]
+        self.assertEqual(len(JOB["steps"]), 7)
+        self.assertTrue(all("if" not in step and "continue-on-error" not in step for step in JOB["steps"][:6]))
+        diagnostic = JOB["steps"][6]
         self.assertEqual(diagnostic["if"], "${{ failure() }}")
         self.assertNotIn("continue-on-error", diagnostic)
-        self.assertEqual(diagnostic["uses"], JOB["steps"][4]["uses"])
+        self.assertEqual(diagnostic["uses"], JOB["steps"][5]["uses"])
         self.assertEqual(diagnostic["with"]["path"], "${{ runner.temp }}/fork-full/failure")
         self.assertEqual(diagnostic["with"]["if-no-files-found"], "warn")
 
