@@ -1587,6 +1587,30 @@ jobs:
           fetch-depth: 2
       - name: Verify checkout and resources
         run: python3 -B .github/fork-ci/full.py preflight
+      # The fork's CI harness (.github/fork-ci, .github/hosted-trial) decides
+      # whether this gate is green, and its own unit tests ran in no lane: a
+      # shard-manifest edit left a pinned digest stale and two of them failed
+      # for weeks unseen. Run every one here, on every leg before the slow lane
+      # starts (a few seconds), with the renderer's byte check of native-ci.yml. They read the tree
+      # and the git index only: no Bazel, no network, no test binary. This job
+      # is already required through FORK_FULL, so no new gate token is needed
+      # (fast-checks holds only checks no Bazel target can hold). Needs Python
+      # 3 with PyYAML (the hosted ubuntu-24.04 image has both); a missing
+      # PyYAML fails the step.
+      - name: Run the fork CI harness tests
+        run: |
+          python3 -c 'import yaml' || { echo "::error::PyYAML is missing, so the harness tests cannot run"; exit 1; }
+          python3 -B .github/hosted-trial/render_native.py | cmp - .github/workflows/native-ci.yml
+          for t in \
+            .github/fork-ci/test_full.py \
+            .github/hosted-trial/test_native.py \
+            .github/hosted-trial/test_native_selection.py \
+            .github/hosted-trial/test_trial.py \
+            .github/hosted-trial/test_coverage_review.py; do
+            echo "::group::$t"
+            python3 -B "$t"
+            echo "::endgroup::"
+          done
       - name: Set up isolated Bazel
         run: bash .github/hosted-trial/setup.sh --fork-full
       - name: Run and verify complete lane

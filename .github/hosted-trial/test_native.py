@@ -318,7 +318,7 @@ class Native(unittest.TestCase):
     def test_case_inventory(self):
         with tempfile.TemporaryDirectory(dir=".") as temp:
             root = Path(temp)
-            self.assertEqual(sum(sum(plan.values()) for job in LINUX for _, plan in observations.plans(job)), 737)
+            self.assertEqual(sum(sum(plan.values()) for job in LINUX for _, plan in observations.plans(job)), 738)
             for job, label, case in (("test", verify.PURE, "TestConflictOutputRootMetadataIndexCompatibility"),
                                      ("pure", verify.PURE, "TestHelpDocInvalidCommandReturnsError")):
                 plan = dict(observations.plans(job))[job]
@@ -375,7 +375,7 @@ class Native(unittest.TestCase):
     def test_bazel_commands(self):
         configs = {"test": "ci", "embedded": "embedded", "integration": "integration", "doltserver": "doltserver",
                    "proxied": "doltserver-proxied", "server-storage": "doltserver-integration", "cmd-dolt": "doltserver-cmd"}
-        self.assertEqual(sum(sum(verify.targets(k).values()) for k in configs), 733)
+        self.assertEqual(sum(sum(verify.targets(k).values()) for k in configs), 734)
         upstream = yaml.safe_load(Path(".github/workflows/bazel.yml").read_bytes())["jobs"]
         original_test = run.test
         for job, config in configs.items():

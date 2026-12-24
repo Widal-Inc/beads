@@ -8,13 +8,13 @@ import re
 ROOT = Path(__file__).resolve().parents[2]
 REPO = "Widal-Inc/beads"
 REPO_ID = 1478909940
-PLAN = "ee928e18d2fbb37c864b27c0752048283a5a18b3b4e7e209ce0115bafcaada7a"
-TRIAL = "98333b97ee4dd2597a09568cf18b320cd4a9fe83db09b5426671919431f7fc8f"
-PR = "c8cb695fa971276bbb32a18a64c2be2fed77ff0553fbc1c4c988539701f7f72e"
+PLAN = "cbe754633c5a6d7d7fa034971cc9121026e1b104b955dc4927b927206fc5ca11"
+TRIAL = "49463b0cbb877cb94217e34e614823bef8c08dbff311af1eb3d382bfb265d6d2"
+PR = "25f2d9360262ce21eecab393779dd1f0fe3cbb38eb648eab242d334e12b44845"
 # Pins in the protected verifier, independent of the PR and collector inputs.
 SOURCES = {
     ".github/hosted-trial/workflow.yml": TRIAL,
-    ".github/hosted-trial/identity.py": "225dec76c065c1e7ec45c1acf31bfa03bfbf2cc48de0f82d12e46934404b9f67",
+    ".github/hosted-trial/identity.py": "3f5ad7d2b1ba6d353fbb80ea112743fc55a5d801fe593c958c318ddcf845bbe6",
     ".github/hosted-trial/run.py": "68adbf0574ab39b910aa9277ba48dc0e4eb7ddb0a56f0ef7a3587ec6815dc8af",
     ".github/hosted-trial/verify.py": "6a894c57d9b7d29f172d69a56889abc3d3e6db067ebda999515a9a272207756b",
     ".github/hosted-trial/setup.sh": "cd0d089cbb7ea68e6821d424c6dcd0767b100df62f4b95946076128008917905",
@@ -179,10 +179,10 @@ MANIFESTS = {
     "//cmd/bd:bd_embedded_test": "48143f4691d0fe7fb8557aa57ebee88854fc5fa06a2c9f254b96d0d4472fda62",
     "//cmd/bd:bd_embedded_part2_test": "e3969a4c46c87c07d9b1f03da39964a8b00ca22a62c0588c9f6784c49b3861bf",
     "//internal/storage/embeddeddolt:embeddeddolt_embedded_test":
-        "02029bf26e05e33368bec18d3f530158bef307a959496c6a8aca269a2a67ca67",
+        "20e9db1c2fef41526e7c770662469a0a92c71756f243d9b151c5d25c5be55eaa",
     "//cmd/bd:bd_proxied_test": "2f8728aa8ea50ff20a23c0931fe650d9b75c3a0a2f5054f5e46258c47746099b",
     "//internal/storage/dolt:dolt_server_full_test":
-        "4f2c70d751ca7f448ac538b1c157d24c937b9f8649b09b1aed9cc0105386107e",
+        "37cda4a458fbe354ddf76d1414e148b14307fc45b113be6918afe47c9cd40247",
     "//cmd/bd:bd_managed_local_test": "de0941eefbc93085aae2846e4440662d26134b7a5f592816b90d7e65fb8b226f",
 }
 # A second floor for newly introduced, non-manifest cases. Shards for
@@ -244,7 +244,7 @@ def check_cases(key, cases, manifests):
             manifests.setdefault(label, {})[int(shard)] = names
         if config == "pure":
             source = read(ROOT / ".github/workflows/bazel.yml",
-                          "93f2bfa8071502a1023bda174846aa58e4c7357755c555320e171b8d8cbcea80", 524288)
+                          "e49981131a719ecdc2c5b5d1b2bc032478b724e5816eb6871a6e4bf23e18384b", 524288)
             pattern, = re.findall(r"^ +PURE_CMD_BD_TESTS: '([^']+)'", source, re.M)
             require(passed == cases.keys() and all(re.match(pattern, n) for n in passed)
                     and all(any(n.startswith("Test" + family) for n in passed)

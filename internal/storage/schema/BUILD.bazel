@@ -1,4 +1,5 @@
 load("@rules_go//go:def.bzl", "go_library", "go_test")
+load("@rules_shell//shell:sh_test.bzl", "sh_test")
 
 go_library(
     name = "schema",
@@ -211,6 +212,41 @@ go_test(
         "@com_github_go_sql_driver_mysql//:mysql",
         "@org_golang_x_term//:term",
     ],
+)
+
+# TestIgnoredWispReplay is the one test that runs the migration chain against a
+# real Dolt: it is the only guard for the aliased-UPDATE-join rewrites in
+# migration_body_plans.go (migrations 0003 and 0011), the wisp-split refusals
+# and the readCursor check on wisp_dependencies. In schema_test it starts a
+# Dolt server through testutil.StartIsolatedDoltContainer, which every lane that
+# sets BEADS_TEST_SKIP=dolt (prcore, ci, integration) turns into a skip, so it
+# ran in no lane that can fail a pull request. This target runs the same binary
+# for that one test on the server-storage tier, against a hermetic local Dolt,
+# and fails (BEADS_TEST_REQUIRE_DOLT_CONTAINER=1) instead of skipping when the
+# server cannot start. It takes the slot that --config=dolt-int's --jobs gained
+# for it (scripts/bazel_dolt_int_test.go).
+#
+# Tags:
+#   dolt-server-integration: starts hermetic dolt sql-servers from the pinned
+#     dolt in the test wrapper's runfiles (BEADS_TEST_DOLT_SERVER=local),
+#     under the integration build tag; excluded from --config=prcore/ci and
+#     --config=integration, selected by --config=doltserver-integration.
+sh_test(
+    name = "schema_dolt_test",
+    size = "large",
+    srcs = ["//tools/bazel:go_test_variant.sh"],
+    args = [
+        "$(rootpath :schema_test)",
+        "-test.run=^TestIgnoredWispReplay$",
+        # Fires (with a goroutine dump) before the large size's 900s limit.
+        "-test.timeout=13m",
+    ],
+    data = [":schema_test"],
+    env = {
+        "BEADS_TEST_DOLT_SERVER": "local",
+        "BEADS_TEST_REQUIRE_DOLT_CONTAINER": "1",
+    },
+    tags = ["dolt-server-integration"],
 )
 
 # Migration SQL (up, down, ignored/) and the nondeterminism allowlist, read

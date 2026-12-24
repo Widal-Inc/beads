@@ -898,8 +898,9 @@ argv and environment Bazel assembles for all 63 `TestRunner` actions at the
 cutover (17 server-storage + 46 cmd-dolt; 64 since
 `//internal/storage/versioncontrolops:versioncontrolops_dolt_test` joined
 server-storage, which left the union no room under `--jobs=64`; 65 since
-`//internal/testutil/fixtures:fixtures_dolt_test` joined it, which is why the
-union carries its own `--jobs=65`) are
+`//internal/testutil/fixtures:fixtures_dolt_test` joined it; 66 since
+`//internal/storage/schema:schema_dolt_test` joined it, which is why the
+union carries its own `--jobs=66`) are
 unchanged under the union, so the remote
 action digest -- what RBE's cache keys on -- is unaffected and cached results
 should carry over (confirmed in practice by the first merge group's
@@ -1793,6 +1794,15 @@ lane runs `//internal/storage/dolt:dolt_server_full_test` (16 shards) and
 `:dolt_server_conformance_test` against hermetic dolt sql-servers. It also
 runs `//internal/storage/versioncontrolops:versioncontrolops_dolt_test`, that
 package's tests against a hermetic dolt sql-server, which no PR Risk job ran.
+It runs `//internal/storage/schema:schema_dolt_test` too: the schema package's
+`TestIgnoredWispReplay`, the one test that runs the migration chain against a
+real Dolt (the aliased-`UPDATE`-join rewrites of migrations 0003 and 0011, the
+wisp-split refusals and the `readCursor` check). In `schema_test` it skips
+wherever `BEADS_TEST_SKIP=dolt` is set (the PR core, CI and integration lanes),
+and the hosted trial's replay cell stays dormant, so before this target it ran
+in no lane that can fail a pull request. The target runs the `schema_test`
+binary for that one test against a hermetic server and fails, not skips, when
+the server cannot start.
 It runs `//internal/testutil/fixtures:fixtures_dolt_test` too. The fixtures
 package's Dolt tests need a server, so in every other lane they skip: the
 integration lane would run `fixtures_test` with every test skipped, and the

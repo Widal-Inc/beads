@@ -226,8 +226,8 @@ class Evidence(unittest.TestCase):
         with contextlib.redirect_stdout(io.StringIO()):
             verify.verify(job, self.bep, self.logs, "fixture")
 
-    def test_all_733(self):
-        self.assertEqual(sum(sum(p.values()) for p in PLAN.values()), 733)
+    def test_all_734(self):
+        self.assertEqual(sum(sum(p.values()) for p in PLAN.values()), 734)
         for job, plan in PLAN.items():
             rows = fixture(plan, self.logs)
             self.check(rows, job)
