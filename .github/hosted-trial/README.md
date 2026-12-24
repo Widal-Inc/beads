@@ -102,12 +102,6 @@ covers 733 fresh executions. Require a matching invocation, completed target,
 configuration, uncached local action, passing summary and matching XML per
 shard. The five Dolt tiers also run strict skip census checks, including both
 proxied targets. The manifest checks retain both halves of the command suite.
-The integration job lets exactly one target, `//internal/testutil/fixtures:fixtures_test`,
-list only skipped tests: its tests need a Dolt container, which the hosted
-runners lack, and that lane skips Dolt tests on purpose. The match is exact on
-the label and on its whole set of top-level tests, so a renamed, added or
-failing test still fails the job. No other target may be all-skipped there, and
-no Dolt lane runs this one's tests yet.
 Core additionally checks equivalence, packaging and BUILD drift. Pure checks
 wasm, binary startup and the selected passing Go cases separately. Cross
 builds all eight platforms. Both package jobs force applicability and run the
