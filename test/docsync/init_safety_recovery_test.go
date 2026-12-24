@@ -3,6 +3,7 @@ package docsync
 import (
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 )
@@ -162,5 +163,52 @@ func TestInitSafetyCLIHelpCoversReCloneGotchas(t *testing.T) {
 	// The other half of the cross-reference pinned in the doc test above.
 	if want := "docs/recovery/init-safety.md#" + reCloneGotchasAnchor; !strings.Contains(string(data), want) {
 		t.Errorf("cmd/bd/init_safety_help.go must send readers to %q for the full detail", want)
+	}
+}
+
+// initSafetyPointers finds the playbook names that the binary and the
+// CHANGELOG send readers to: a deep link to docs/recovery/init-safety.md#name,
+// "(init-name)" after "bd help init-safety", and "See init-name in". The
+// playbook's own name, init-safety, is the help topic and not a section.
+var initSafetyPointers = []*regexp.Regexp{
+	regexp.MustCompile(`init-safety\.md#([a-z0-9][a-z0-9-]*)`),
+	regexp.MustCompile(`\((init-[a-z0-9-]+)\)`),
+	regexp.MustCompile(`See (init-[a-z0-9-]+) in`),
+}
+
+// TestInitSafetyPointersResolve pins the half of the contract that the link
+// checkers in docsync_test.go cannot see: the refusal text that bd prints, and
+// the CHANGELOG, name sections of docs/recovery/init-safety.md by their anchor.
+// A docs refresh once dropped init-repoint and init-adoption-refused while
+// `bd init` still said "See 'bd help init-safety' (init-repoint)", so the
+// reader was sent to a section that no longer existed.
+func TestInitSafetyPointersResolve(t *testing.T) {
+	headings := map[string]bool{}
+	for _, line := range strings.Split(readRepoDoc(t, "docs", "recovery", "init-safety.md"), "\n") {
+		if name, ok := strings.CutPrefix(strings.TrimRight(line, " \t\r"), "## "); ok {
+			headings[name] = true
+		}
+	}
+	sources := [][]string{
+		{"cmd", "bd", "init_identity.go"},
+		{"cmd", "bd", "init_safety_help.go"},
+		{"CHANGELOG.md"},
+	}
+	found := 0
+	for _, src := range sources {
+		text := readRepoDoc(t, src...)
+		for _, re := range initSafetyPointers {
+			for _, m := range re.FindAllStringSubmatch(text, -1) {
+				found++
+				if !headings[m[1]] {
+					t.Errorf("%s points readers to the init-safety playbook section %q, but docs/recovery/init-safety.md has no \"## %s\" heading",
+						filepath.Join(src...), m[1], m[1])
+				}
+			}
+		}
+	}
+	// The scan must keep finding the pointers it exists to check.
+	if found < 3 {
+		t.Errorf("found only %d init-safety pointers in %d sources; the patterns no longer match the way bd and the CHANGELOG name sections", found, len(sources))
 	}
 }

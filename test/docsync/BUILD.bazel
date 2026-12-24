@@ -27,6 +27,7 @@ go_test(
         "//:repo_go_test_srcs",
         "//cmd/bd:capability_registry.go",
         "//cmd/bd:doctor.go",
+        "//cmd/bd:init_identity.go",
         "//cmd/bd:init_safety_help.go",
         "//cmd/bd:label.go",
         "//cmd/bd:main.go",
