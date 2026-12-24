@@ -135,13 +135,6 @@ func expectIgnoredCursorGate(mock sqlmock.Sqlmock, qualifier string, tracked boo
 	expectScratchProbes(mock, qualifier, stray, false)
 }
 
-// expectIgnoredCursorGateScratchAtHead mocks the gate on a database whose
-// cursor is healthy and whose scratch exists only at HEAD.
-func expectIgnoredCursorGateScratchAtHead(mock sqlmock.Sqlmock, qualifier string) {
-	expectHeadTableProbe(mock, qualifier, ignoredSource.cursorTable, false)
-	expectScratchProbes(mock, qualifier, false, true)
-}
-
 // expectIgnoredCursorHealNoop mocks the whole open-time reconcile on a healthy
 // database, as MigrateUp calls it: three reads, no writes — the property that
 // keeps this safe to run through a SELECT/DML-only fence.
