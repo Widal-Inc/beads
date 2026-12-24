@@ -226,7 +226,9 @@ test:dolt-race --jobs=70
 # The tag also selects
 # //internal/storage/versioncontrolops:versioncontrolops_dolt_test, that
 # package's race test binary against a local dolt sql-server, which no PR
-# Risk job ran (its BUILD comment says why it is in this tier).
+# Risk job ran (its BUILD comment says why it is in this tier), and
+# //internal/testutil/fixtures:fixtures_dolt_test, which runs the fixtures
+# package's small Dolt tests that every other lane skips.
 # The build flags are exactly --config=integration's (the tags, and race for
 # everything the variants do not turn off), so the two lanes share every
 # compile: the variants' race-off binary lands in the configuration

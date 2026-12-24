@@ -1793,10 +1793,18 @@ lane runs `//internal/storage/dolt:dolt_server_full_test` (16 shards) and
 `:dolt_server_conformance_test` against hermetic dolt sql-servers. It also
 runs `//internal/storage/versioncontrolops:versioncontrolops_dolt_test`, that
 package's tests against a hermetic dolt sql-server, which no PR Risk job ran.
-It runs `//internal/testutil/fixtures:fixtures_dolt_test` too: the fixtures
-package's three Dolt tests need a server and skip in every other lane, so
-the integration lane would run them all skipped, so `fixtures_test` is
-tagged `manual` and built only as that target's input.
+It runs `//internal/testutil/fixtures:fixtures_dolt_test` too. The fixtures
+package's Dolt tests need a server, so in every other lane they skip: the
+integration lane would run `fixtures_test` with every test skipped, and the
+fork harness's verifier (which needs a passing Go test in each target)
+would reject it. So `fixtures_test` is tagged `manual` and is built only as
+the input of `fixtures_dolt_test`, which runs it against a hermetic server.
+That target runs `TestSmallDolt` and `TestSmallFromJSONL` (the generators and
+the JSONL round trip at 400 issues, checking counts, dependencies and
+labels). The package's 10K and 20K tests (`TestLargeDolt`, `TestXLargeDolt`,
+`TestLargeFromJSONL`) are left to runs by hand: written in batches they still
+take about a minute per 1000 issues against a server (measured with the
+pinned dolt on a busy host), over 40 minutes for the three.
 It is like the dolt-server lane's targets, but that lane's union with the
 proxied tier (`dolt-race`) already fills its `--jobs`.
 
