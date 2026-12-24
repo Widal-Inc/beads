@@ -380,6 +380,33 @@ class Evidence(unittest.TestCase):
         with self.assertRaises(ValueError):
             verify.xml_check(path, "pure", verify.PURE, 1, "go_test rule")
 
+    def test_integration_exempts_only_the_exact_dolt_container_test_set(self):
+        label, names = next(iter(verify.NEEDS_DOLT_CONTAINER.items()))
+        path = self.logs / "test.xml"
+
+        def write(cases, skipped=True):
+            body = "<skipped/>" if skipped else ""
+            xml = "".join(f'<testcase name="{n}">{body}</testcase>' for n in cases)
+            path.write_text(f"<testsuite>{xml}</testsuite>")
+
+        write(sorted(names))
+        verify.xml_check(path, "integration", label, 1, "go_test rule")
+        # Not exempt elsewhere, for another label, or when the test set drifts.
+        with self.assertRaises(ValueError):
+            verify.xml_check(path, "test", label, 1, "go_test rule")
+        with self.assertRaises(ValueError):
+            verify.xml_check(path, "integration", "//internal/other:other_test", 1, "go_test rule")
+        for bad in (sorted(names)[1:], sorted(names) + ["TestExtra"], ["TestRenamed"]):
+            write(bad)
+            with self.assertRaises(ValueError):
+                verify.xml_check(path, "integration", label, 1, "go_test rule")
+        # A failure is never exempt, and a run that passes needs no exemption.
+        path.write_text('<testsuite failures="1"><testcase name="TestLargeDolt"><failure/></testcase></testsuite>')
+        with self.assertRaises(ValueError):
+            verify.xml_check(path, "integration", label, 1, "go_test rule")
+        write(sorted(names), skipped=False)
+        verify.xml_check(path, "integration", label, 1, "go_test rule")
+
     def test_configured_union(self):
         rows = [(f"@@{label}", n, ["embedded"]) for k in verify.EMBEDDED for label, n in PLAN[k].items()]
         verify.configured("cmd", rows)

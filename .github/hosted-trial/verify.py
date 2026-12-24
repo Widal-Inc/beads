@@ -21,6 +21,15 @@ REPLAY_TARGET = "//internal/storage/schema:schema_test"
 REPLAY_CASE = "TestIgnoredWispReplay"
 MANAGED = "//cmd/bd:bd_managed_local_test"
 PURE = "//cmd/bd:bd_test"
+# Integration-tagged tests that need a Dolt server this lane cannot start: the
+# hosted lanes have no container runtime, and the lane skips Dolt tests
+# (BEADS_TEST_SKIP=dolt). Their test target may therefore list only skipped
+# tests there. The exemption is exact: the label and its whole set of top-level
+# tests must match, so a renamed, added or failing test still fails the lane.
+NEEDS_DOLT_CONTAINER = {
+    "//internal/testutil/fixtures:fixtures_test":
+        {"TestLargeDolt", "TestXLargeDolt", "TestLargeFromJSONL"},
+}
 START = {"//internal/storage/embeddeddolt:embeddeddolt_test": 1,
          "//internal/tracker:tracker_test": 1}
 
@@ -142,7 +151,8 @@ def xml_check(path, cell, label, shard, kind):
         require(not top, "unexpected startup tests")
     elif kind == "go_test rule" or cell != "test":
         exempt = cell == "integration" and (label.startswith("//scripts/repochecks:")
-                                           or label == "//tools/bazel:dolt_version_test")
+                                           or label == "//tools/bazel:dolt_version_test"
+                                           or {tc.get("name") for tc in top} == NEEDS_DOLT_CONTAINER.get(label))
         require(exempt or passed, f"no passing Go test in {path}")
     if label == MANAGED:
         require(sorted(passed) == sorted(managed_names(shard)) and len(top) == len(passed),
