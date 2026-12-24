@@ -1,0 +1,50 @@
+# Operator-triggered qualification for the disposable AWS runner (HER-921).
+# The ordinary pull request workflows and their required checks are unchanged.
+name: AWS fork runner smoke
+
+on:
+  workflow_dispatch:
+    inputs:
+      revision:
+        description: Full commit SHA to test
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  smoke:
+    name: AWS fork runner qualification
+    if: ${{ github.repository_id == '1478909940' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) }}
+    runs-on: widal-fork-linux
+    timeout-minutes: 45
+    steps:
+      - name: Validate selected commit
+        env:
+          TEST_SHA: ${{ inputs.revision }}
+        run: |
+          if [[ ! "$TEST_SHA" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::revision must be a full lowercase commit SHA"
+            exit 1
+          fi
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.revision }}
+          persist-credentials: false
+      - name: Verify runner and checkout
+        env:
+          TEST_SHA: ${{ inputs.revision }}
+        run: |
+          test "$(git rev-parse HEAD)" = "$TEST_SHA"
+          unshare --user --map-root-user --net true
+          docker info --format '{{.ServerVersion}}'
+          if curl --noproxy '*' -fsS --max-time 2 -X PUT \
+            -H 'X-aws-ec2-metadata-token-ttl-seconds: 60' \
+            http://169.254.169.254/latest/api/token >/dev/null 2>&1; then
+            echo "::error::EC2 metadata must be disabled before a job starts"
+            exit 1
+          fi
+      - uses: ./.github/actions/setup-bazel
+      - name: Run focused Bazel smoke test
+        run: bazel test --config=ci --config=fresh --jobs=2 //internal/doltversion:doltversion_test
