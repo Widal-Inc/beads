@@ -40,6 +40,7 @@ test --test_output=errors
 test --run_under=//tools/bazel:test_env
 test --test_env=BD_DISABLE_METRICS=1
 test --test_env=BD_DISABLE_EVENT_FLUSH=1
+test --test_env=TZ=America/Los_Angeles
 
 # PR-core parity: the same test selection as scripts/ci/pr-core.sh (race,
 # -short, skips, tag filters); the environment comes from the wrapper above.
