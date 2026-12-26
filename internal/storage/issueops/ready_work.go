@@ -41,11 +41,54 @@ func buildReadyWorkOrder(policy types.SortPolicy) sqlbuild.ReadyWorkOrder {
 	return sqlbuild.BuildReadyWorkOrder(policy, "created_at", "priority")
 }
 
+// readyActiveStatuses holds the names of the custom statuses of category
+// "active", read once per ready read and shared by the conditions of the
+// issues and of the wisps. lookedUp is false when the filter does not need
+// them.
+type readyActiveStatuses struct {
+	names    []string
+	lookedUp bool
+}
+
+// lookupReadyActiveStatuses reads the active custom statuses for a singular
+// open filter, in the caller's transaction and with no cache, so a status
+// added a moment ago counts at once. Naming them in the condition lets the
+// index on the status exclude the closed items, which a subquery on
+// custom_statuses inside an OR does not. It reads the table only, as the
+// subquery it replaces does: no fallback to the settings. A failed lookup
+// fails the read.
+func lookupReadyActiveStatuses(ctx context.Context, tx DBTX, filter types.WorkFilter) (readyActiveStatuses, error) {
+	if filter.Status != types.StatusOpen {
+		return readyActiveStatuses{}, nil
+	}
+	rows, err := tx.QueryContext(ctx, "SELECT name FROM custom_statuses WHERE category = 'active' ORDER BY name")
+	if err != nil {
+		return readyActiveStatuses{}, fmt.Errorf("get ready work: read active custom statuses: %w", err)
+	}
+	defer rows.Close()
+	out := readyActiveStatuses{lookedUp: true}
+	for rows.Next() {
+		var name string
+		if err := rows.Scan(&name); err != nil {
+			return readyActiveStatuses{}, fmt.Errorf("get ready work: scan active custom status: %w", err)
+		}
+		out.names = append(out.names, name)
+	}
+	if err := rows.Err(); err != nil {
+		return readyActiveStatuses{}, fmt.Errorf("get ready work: read active custom statuses: %w", err)
+	}
+	return out, nil
+}
+
 // buildReadyWorkPredicates computes the ID sets the ready-work WHERE clause
 // needs (children of deferred parents, parent descendants), then delegates
-// the clause text to sqlbuild so both stacks share ready semantics.
-func buildReadyWorkPredicates(ctx context.Context, tx DBTX, filter types.WorkFilter, tables FilterTables) (*readyWorkPredicates, error) {
-	var inputs sqlbuild.ReadyWorkWhereInputs
+// the clause text to sqlbuild so both stacks share ready semantics. active
+// comes from lookupReadyActiveStatuses, once per read.
+func buildReadyWorkPredicates(ctx context.Context, tx DBTX, filter types.WorkFilter, tables FilterTables, active readyActiveStatuses) (*readyWorkPredicates, error) {
+	inputs := sqlbuild.ReadyWorkWhereInputs{
+		ActiveStatusesLookedUp: active.lookedUp,
+		ActiveStatuses:         active.names,
+	}
 	if !filter.IncludeDeferred {
 		deferredChildIDs, dcErr := getChildrenOfDeferredParentsInTx(ctx, tx)
 		if dcErr != nil {
@@ -96,7 +139,11 @@ func GetReadyWorkInTx(
 	tx DBTX,
 	filter types.WorkFilter,
 ) ([]*types.Issue, error) {
-	preds, err := buildReadyWorkPredicates(ctx, tx, filter, IssuesFilterTables)
+	active, err := lookupReadyActiveStatuses(ctx, tx, filter)
+	if err != nil {
+		return nil, err
+	}
+	preds, err := buildReadyWorkPredicates(ctx, tx, filter, IssuesFilterTables, active)
 	if err != nil {
 		return nil, err
 	}

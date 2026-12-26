@@ -560,3 +560,81 @@ func TestOptionalWispTable(t *testing.T) {
 		}
 	}
 }
+
+// A caller that looked up the active custom statuses gets them named in the
+// clause, open first, and no subquery on custom_statuses.
+func TestBuildReadyWorkWhereNamesLookedUpActiveStatuses(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name       string
+		filter     types.WorkFilter
+		in         ReadyWorkWhereInputs
+		wantClause string
+		rejectSub  bool // the subquery on custom_statuses must not appear
+		wantArgs   []any
+	}{
+		{
+			name:       "NamesGiven",
+			filter:     types.WorkFilter{Status: types.StatusOpen},
+			in:         ReadyWorkWhereInputs{ActiveStatusesLookedUp: true, ActiveStatuses: []string{"review", "triaged"}},
+			wantClause: "status IN (?,?,?)",
+			rejectSub:  true,
+			wantArgs:   []any{"open", "review", "triaged"},
+		},
+		{
+			name:       "NamesGivenWithOpenAmongThem",
+			filter:     types.WorkFilter{Status: types.StatusOpen},
+			in:         ReadyWorkWhereInputs{ActiveStatusesLookedUp: true, ActiveStatuses: []string{"open", "review"}},
+			wantClause: "status IN (?,?)",
+			rejectSub:  true,
+			wantArgs:   []any{"open", "review"},
+		},
+		{
+			name:       "LookedUpButNoneFound",
+			filter:     types.WorkFilter{Status: types.StatusOpen},
+			in:         ReadyWorkWhereInputs{ActiveStatusesLookedUp: true},
+			wantClause: "status IN (?)",
+			rejectSub:  true,
+			wantArgs:   []any{"open"},
+		},
+		{
+			name:       "NotLookedUpKeepsTheSubquery",
+			filter:     types.WorkFilter{Status: types.StatusOpen},
+			in:         ReadyWorkWhereInputs{ActiveStatuses: []string{"ignored"}},
+			wantClause: "(status = ? OR status IN (SELECT name FROM custom_statuses WHERE category = 'active'))",
+			wantArgs:   []any{"open"},
+		},
+		{
+			name:       "OtherStatusStaysExact",
+			filter:     types.WorkFilter{Status: types.StatusInProgress},
+			in:         ReadyWorkWhereInputs{ActiveStatusesLookedUp: true, ActiveStatuses: []string{"review"}},
+			wantClause: "status = ?",
+			rejectSub:  true,
+			wantArgs:   []any{"in_progress"},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			where, args, err := BuildReadyWorkWhere(tt.filter, IssuesFilterTables, tt.in)
+			if err != nil {
+				t.Fatalf("BuildReadyWorkWhere: %v", err)
+			}
+			if !strings.Contains(where, tt.wantClause) {
+				t.Errorf("where = %q, want it to contain %q", where, tt.wantClause)
+			}
+			if tt.rejectSub && strings.Contains(where, "custom_statuses") {
+				t.Errorf("where = %q, must not read custom_statuses", where)
+			}
+			if len(args) < len(tt.wantArgs) {
+				t.Fatalf("args = %v, want leading %v", args, tt.wantArgs)
+			}
+			for i, want := range tt.wantArgs {
+				if args[i] != want {
+					t.Errorf("args[%d] = %v, want %v (all: %v)", i, args[i], want, args)
+				}
+			}
+		})
+	}
+}

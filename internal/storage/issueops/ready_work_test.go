@@ -248,9 +248,14 @@ func TestGetReadyWorkInTxOpenIncludesCustomActive(t *testing.T) {
 	t.Parallel()
 
 	_, mock, tx := beginMockTx(t)
+	// The active custom statuses are looked up first and named in the
+	// condition, so the read has no subquery on custom_statuses.
+	mock.ExpectQuery(`SELECT name FROM custom_statuses WHERE category = 'active' ORDER BY name`).
+		WillReturnRows(sqlmock.NewRows([]string{"name"}).AddRow("review").AddRow("triaged"))
 	mock.ExpectQuery(deferredParentProbeRegex("issues")).WillReturnError(sql.ErrNoRows)
 	mock.ExpectQuery(deferredParentProbeRegex("wisps")).WillReturnError(sql.ErrNoRows)
-	mock.ExpectQuery(`SELECT id FROM issues\s+WHERE \(status = \? OR status IN \(SELECT name FROM custom_statuses WHERE category = 'active'\)\)`).
+	mock.ExpectQuery(`SELECT id FROM issues\s+WHERE status IN \(\?,\?,\?\)`).
+		WithArgs("open", "review", "triaged", sqlmock.AnyArg(), sqlmock.AnyArg(), sqlmock.AnyArg(), sqlmock.AnyArg(), sqlmock.AnyArg(), sqlmock.AnyArg(), sqlmock.AnyArg(), sqlmock.AnyArg(), sqlmock.AnyArg()).
 		WillReturnRows(sqlmock.NewRows([]string{"id"}))
 	mock.ExpectQuery(`SELECT 1 FROM wisps LIMIT 1`).WillReturnError(sql.ErrNoRows)
 

@@ -33,7 +33,11 @@ func GetReadyWorkWithCountsInTx(ctx context.Context, tx *sql.Tx, filter types.Wo
 		return nil, fmt.Errorf("get ready work with counts: wisp dependency probe: %w", err)
 	}
 
-	issuePreds, err := buildReadyWorkPredicates(ctx, tx, filter, IssuesFilterTables)
+	active, err := lookupReadyActiveStatuses(ctx, tx, filter)
+	if err != nil {
+		return nil, err
+	}
+	issuePreds, err := buildReadyWorkPredicates(ctx, tx, filter, IssuesFilterTables, active)
 	if err != nil {
 		return nil, err
 	}
@@ -53,7 +57,7 @@ func GetReadyWorkWithCountsInTx(ctx context.Context, tx *sql.Tx, filter types.Wo
 		return finishReadyWorkWithCounts(out, filter)
 	}
 
-	wispPreds, err := buildReadyWorkPredicates(ctx, tx, filter, WispsFilterTables)
+	wispPreds, err := buildReadyWorkPredicates(ctx, tx, filter, WispsFilterTables, active)
 	if err != nil {
 		return nil, err
 	}
@@ -189,7 +193,11 @@ func CountReadyWorkInTx(ctx context.Context, tx *sql.Tx, filter types.WorkFilter
 		return 0, fmt.Errorf("count ready work: wisp dependency probe: %w", err)
 	}
 
-	issuePreds, err := buildReadyWorkPredicates(ctx, tx, countFilter, IssuesFilterTables)
+	active, err := lookupReadyActiveStatuses(ctx, tx, countFilter)
+	if err != nil {
+		return 0, err
+	}
+	issuePreds, err := buildReadyWorkPredicates(ctx, tx, countFilter, IssuesFilterTables, active)
 	if err != nil {
 		return 0, err
 	}
@@ -208,7 +216,7 @@ func CountReadyWorkInTx(ctx context.Context, tx *sql.Tx, filter types.WorkFilter
 		return issueCount, nil
 	}
 
-	wispPreds, err := buildReadyWorkPredicates(ctx, tx, countFilter, WispsFilterTables)
+	wispPreds, err := buildReadyWorkPredicates(ctx, tx, countFilter, WispsFilterTables, active)
 	if err != nil {
 		return 0, err
 	}
