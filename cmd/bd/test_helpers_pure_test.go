@@ -28,6 +28,8 @@ import (
 	"time"
 
 	"github.com/steveyegge/beads/internal/config"
+	"github.com/steveyegge/beads/internal/metrics"
+	"github.com/steveyegge/beads/internal/migration"
 	"github.com/steveyegge/beads/internal/storage"
 	"github.com/steveyegge/beads/internal/testutil"
 	"github.com/steveyegge/beads/internal/testutil/bazeltest"
@@ -135,6 +137,47 @@ func initConfigForTest(t *testing.T) {
 	if err := config.Initialize(); err != nil {
 		t.Fatalf("config.Initialize: %v", err)
 	}
+	t.Cleanup(config.ResetForTesting)
+}
+
+// harnessPinnedBDEnv names the BD_* variables TestMain sets for the whole run.
+var harnessPinnedBDEnv = map[string]bool{
+	metrics.EnvDisableMetrics:    true,
+	metrics.EnvDisableEventFlush: true,
+	migration.EnvFreezeFile:      true,
+}
+
+// isolateAmbientBeadsEnv removes every BEADS_* and BD_* variable the test
+// process inherited, so only what a test writes (its own t.Setenv calls and its
+// fixture's config files) decides the configuration it exercises. A session
+// that runs bd under an orchestrator exports Dolt, backup and routing settings
+// (shared server, auto-start, port, socket, TLS, backup toggles, BEADS_DIR);
+// without this a test that never sets them still reads them. Bazel gives each
+// test a private environment, so only plain `go test` sees the leak.
+//
+// Kept: BEADS_TEST_*, and the three BD_* values TestMain pins for every test
+// (BD_DISABLE_METRICS and BD_DISABLE_EVENT_FLUSH, which stop subprocess tests
+// from uploading telemetry or detaching a flush, and BD_MIGRATION_FREEZE_FILE,
+// which holds the migration-freeze walk off). They belong to the harness, not
+// to the session; see test_repo_beads_guard_test.go. The rest are unset, not
+// set to empty, and each is restored when the test ends. Tests that use it
+// cannot be t.Parallel, as with every t.Setenv.
+func isolateAmbientBeadsEnv(t *testing.T) {
+	t.Helper()
+	for _, kv := range os.Environ() {
+		name, _, _ := strings.Cut(kv, "=")
+		if !strings.HasPrefix(name, "BEADS_") && !strings.HasPrefix(name, "BD_") {
+			continue
+		}
+		if strings.HasPrefix(name, "BEADS_TEST_") || harnessPinnedBDEnv[name] {
+			continue
+		}
+		t.Setenv(name, "") // registers the restore
+		if err := os.Unsetenv(name); err != nil {
+			t.Fatalf("unset %s: %v", name, err)
+		}
+	}
+	config.ResetForTesting()
 	t.Cleanup(config.ResetForTesting)
 }
 

@@ -196,6 +196,7 @@ func TestEffectiveServerModeHonorsWorkspaceLocalYaml(t *testing.T) {
 			// Same hermetic recipe as the siblings: these arms are answered by
 			// the workspace's own files, but the recipe is what keeps that true
 			// if the layering below them ever changes.
+			isolateAmbientBeadsEnv(t)
 			config.ResetForTesting()
 			t.Cleanup(config.ResetForTesting)
 			t.Setenv("HOME", t.TempDir())

@@ -19,6 +19,7 @@ import (
 // pinned off so a developer's ambient shell cannot decide a mode for the guard.
 func bindSelectedWorkspaceConfig(t *testing.T, beadsDir string) {
 	t.Helper()
+	isolateAmbientBeadsEnv(t)
 	t.Setenv("HOME", t.TempDir())
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	t.Setenv("BEADS_TEST_IGNORE_REPO_CONFIG", "1")

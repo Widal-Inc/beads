@@ -181,6 +181,7 @@ func TestApplyServerSkipsWhenAutoStartDisabled(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			isolateAmbientBeadsEnv(t)
 			root := t.TempDir()
 			beadsDir := filepath.Join(root, ".beads")
 			if err := os.MkdirAll(beadsDir, 0o755); err != nil {

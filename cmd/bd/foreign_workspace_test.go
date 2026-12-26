@@ -23,6 +23,7 @@ import (
 // classifies a foreign workspace against a known launcher.
 func isolateForeignWorkspaceSignals(t *testing.T, launcherYAML string) {
 	t.Helper()
+	isolateAmbientBeadsEnv(t)
 	for _, name := range []string{
 		"BEADS_DOLT_SERVER_MODE", "BEADS_DOLT_SHARED_SERVER", "BEADS_DOLT_SERVER_HOST",
 		"BEADS_DOLT_SERVER_PORT", "BEADS_DOLT_DATA_DIR", "BEADS_DOLT_SERVER_DATABASE",

@@ -111,6 +111,7 @@ func TestIsServerProbablyRunningOwnPID(t *testing.T) {
 
 func setupServerDriftTest(t *testing.T, sharedServer bool) (beadsDir, sharedDir string) {
 	t.Helper()
+	isolateAmbientBeadsEnv(t)
 	root := t.TempDir()
 	beadsDir = filepath.Join(root, ".beads")
 	if err := os.MkdirAll(beadsDir, 0o755); err != nil {
