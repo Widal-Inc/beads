@@ -128,7 +128,12 @@ func GetReadyWorkInTx(
 		return nil, err
 	}
 
-	issues, err := GetIssuesByIDsInTx(ctx, tx, issueIDs, nil)
+	var issues []*types.Issue
+	if readyWorkWholeRead(preds, len(issueIDs)) {
+		issues, err = getReadyIssuesWholeInTx(ctx, tx, preds, issueIDs)
+	} else {
+		issues, err = GetIssuesByIDsInTx(ctx, tx, issueIDs, nil)
+	}
 	if err != nil {
 		return nil, fmt.Errorf("get ready work: fetch issues: %w", err)
 	}
