@@ -111,7 +111,11 @@ type searchProjection[T any] struct {
 	// hydrate is invoked once per table after rows are scanned and the result
 	// set is closed (so we don't hold multiple active result sets on the same
 	// connection). nil for projections that don't need post-scan loading.
-	hydrate func(ctx context.Context, tx DBTX, tables FilterTables, items []T, filter types.IssueFilter) error
+	//
+	// scope, when non-nil, names exactly the rows the search returned as SQL,
+	// so a relation read can take every one of them in one statement instead
+	// of batching their ids; see resultScope.
+	hydrate func(ctx context.Context, tx DBTX, tables FilterTables, items []T, filter types.IssueFilter, scope *resultScope) error
 	// idShrink enables Pattern B (cheap SELECT id scan → batch hydrate) for
 	// limited queries. Worth it only for wide projections; the id projection
 	// already scans id-only with no hydration, so it leaves this false.
@@ -203,13 +207,19 @@ var summaryProjection = searchProjection[*types.IssueSummary]{
 // issues/wisps tables, so every ID here belongs to tables.Labels — we use
 // GetLabelsForIssuesFromTableInTx and skip the per-batch wisp-partition
 // round-trip the generic GetLabelsForIssuesInTx performs (GH#3414).
-func hydrateIssueLabelsAndDeps(ctx context.Context, tx DBTX, tables FilterTables, issues []*types.Issue, filter types.IssueFilter) error {
+func hydrateIssueLabelsAndDeps(ctx context.Context, tx DBTX, tables FilterTables, issues []*types.Issue, filter types.IssueFilter, scope *resultScope) error {
 	ids := make([]string, len(issues))
 	for i, issue := range issues {
 		ids[i] = issue.ID
 	}
 	if !filter.SkipLabels {
-		labelMap, err := GetLabelsForIssuesFromTableInTx(ctx, tx, tables.Labels, ids)
+		var labelMap map[string][]string
+		var err error
+		if scope != nil {
+			labelMap, err = getLabelsForScope(ctx, tx, tables.Labels, scope)
+		} else {
+			labelMap, err = GetLabelsForIssuesFromTableInTx(ctx, tx, tables.Labels, ids)
+		}
 		if err != nil {
 			return fmt.Errorf("hydrate labels: %w", err)
 		}
@@ -221,7 +231,13 @@ func hydrateIssueLabelsAndDeps(ctx context.Context, tx DBTX, tables FilterTables
 	}
 
 	if filter.IncludeDependencies {
-		depMap, err := GetDependencyRecordsForIssuesFromTableInTx(ctx, tx, tables.Dependencies, ids)
+		var depMap map[string][]*types.Dependency
+		var err error
+		if scope != nil {
+			depMap, err = getDependencyRecordsForScope(ctx, tx, tables.Dependencies, scope)
+		} else {
+			depMap, err = GetDependencyRecordsForIssuesFromTableInTx(ctx, tx, tables.Dependencies, ids)
+		}
 		if err != nil {
 			return fmt.Errorf("hydrate dependencies: %w", err)
 		}
@@ -247,15 +263,21 @@ func missingOptionalWispTable(err error) bool {
 // hydrateSummaryLabels bulk-loads labels for the given summaries. Mirrors the
 // label half of hydrateIssueLabelsAndDeps; types.IssueSummary has no
 // Dependencies field, so there is no dependency-hydration half to mirror.
-func hydrateSummaryLabels(ctx context.Context, tx DBTX, tables FilterTables, summaries []*types.IssueSummary, filter types.IssueFilter) error {
+func hydrateSummaryLabels(ctx context.Context, tx DBTX, tables FilterTables, summaries []*types.IssueSummary, filter types.IssueFilter, scope *resultScope) error {
 	if filter.SkipLabels {
 		return nil
 	}
-	ids := make([]string, len(summaries))
-	for i, s := range summaries {
-		ids[i] = s.ID
+	var labelMap map[string][]string
+	var err error
+	if scope != nil {
+		labelMap, err = getLabelsForScope(ctx, tx, tables.Labels, scope)
+	} else {
+		ids := make([]string, len(summaries))
+		for i, s := range summaries {
+			ids[i] = s.ID
+		}
+		labelMap, err = GetLabelsForIssuesFromTableInTx(ctx, tx, tables.Labels, ids)
 	}
-	labelMap, err := GetLabelsForIssuesFromTableInTx(ctx, tx, tables.Labels, ids)
 	if err != nil {
 		return fmt.Errorf("hydrate summary labels: %w", err)
 	}
@@ -517,7 +539,14 @@ func searchTableInTxT[T any](ctx context.Context, tx DBTX, query string, filter 
 	}
 
 	if proj.hydrate != nil && len(results) > 0 {
-		if err := proj.hydrate(ctx, tx, tables, results, filter); err != nil {
+		var scope *resultScope
+		if wholeResultScoped(filter, eff, len(results)) {
+			scope = &resultScope{
+				sql:  fmt.Sprintf("SELECT DISTINCT %s.id AS scope_id FROM %s %s", tables.Main, fromSQL, whereSQL),
+				args: args,
+			}
+		}
+		if err := proj.hydrate(ctx, tx, tables, results, filter, scope); err != nil {
 			return nil, fmt.Errorf("search %s: %w", tables.Main, err)
 		}
 	}
@@ -584,7 +613,7 @@ func searchTablePatternBT[T any](ctx context.Context, tx DBTX, query string, fil
 	}
 
 	if proj.hydrate != nil && len(results) > 0 {
-		if err := proj.hydrate(ctx, tx, tables, results, filter); err != nil {
+		if err := proj.hydrate(ctx, tx, tables, results, filter, nil); err != nil {
 			return nil, fmt.Errorf("search %s (pattern B): %w", tables.Main, err)
 		}
 	}

@@ -10,6 +10,7 @@ go_library(
         "batch_close_policy.go",
         "blocked_recomputer.go",
         "bulk_issues.go",
+        "change_probe.go",
         "child_counter_reservation.go",
         "compaction.go",
         "config_metadata.go",

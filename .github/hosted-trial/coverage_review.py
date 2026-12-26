@@ -179,10 +179,10 @@ MANIFESTS = {
     "//cmd/bd:bd_embedded_test": "48143f4691d0fe7fb8557aa57ebee88854fc5fa06a2c9f254b96d0d4472fda62",
     "//cmd/bd:bd_embedded_part2_test": "e3969a4c46c87c07d9b1f03da39964a8b00ca22a62c0588c9f6784c49b3861bf",
     "//internal/storage/embeddeddolt:embeddeddolt_embedded_test":
-        "20e9db1c2fef41526e7c770662469a0a92c71756f243d9b151c5d25c5be55eaa",
+        "6d47fe35e8d46395cfd5ffce2f80928c50df4e20d1aec6763282c20d34898065",
     "//cmd/bd:bd_proxied_test": "2f8728aa8ea50ff20a23c0931fe650d9b75c3a0a2f5054f5e46258c47746099b",
     "//internal/storage/dolt:dolt_server_full_test":
-        "37cda4a458fbe354ddf76d1414e148b14307fc45b113be6918afe47c9cd40247",
+        "1169ac740c1d6222a45fb65c0ab18e4e6fac1f069cfa210679de0f6de171daed",
     "//cmd/bd:bd_managed_local_test": "de0941eefbc93085aae2846e4440662d26134b7a5f592816b90d7e65fb8b226f",
 }
 # A second floor for newly introduced, non-manifest cases. Shards for
