@@ -368,7 +368,23 @@ type straddledCutoff struct {
 	a, b                       storage.CommitInfo
 }
 
+// straddledStamp is the one updated_at both straddled edits write. updated_at
+// changes by itself with every UPDATE and counts whole seconds, so left alone
+// the two edits get one stamp or two depending on how fast the machine is.
+const straddledStamp = "2026-01-01 00:00:00"
+
+// setupStraddledCutoff builds the #6645 history with both edits stamped
+// straddledStamp, so the history is the same on every run.
 func setupStraddledCutoff(t *testing.T, prefix string) straddledCutoff {
+	t.Helper()
+	return setupStraddledCutoffStamped(t, prefix, straddledStamp, straddledStamp)
+}
+
+// setupStraddledCutoffStamped is setupStraddledCutoff with the updated_at of A
+// and of B given. Equal stamps make replaying A on top of B apply cleanly (and
+// resurrect "edit A"); different stamps make both sides change updated_at to
+// different values, so the replay stops at a merge conflict.
+func setupStraddledCutoffStamped(t *testing.T, prefix, stampA, stampB string) straddledCutoff {
 	t.Helper()
 	f := straddledCutoff{bd: buildEmbeddedBD(t)}
 	f.dir, f.beadsDir, _ = bdInit(t, f.bd, "--prefix", prefix)
@@ -377,11 +393,11 @@ func setupStraddledCutoff(t *testing.T, prefix string) straddledCutoff {
 
 	now := time.Now()
 	withEmbeddedConn(t, f.beadsDir, func(conn *sql.Conn) {
-		embeddedCommit(t, conn, "UPDATE issues SET title = ? WHERE id = ?", []any{"edit A", f.issueID},
+		embeddedCommit(t, conn, "UPDATE issues SET title = ?, updated_at = ? WHERE id = ?", []any{"edit A", stampA, f.issueID},
 			"repro: edit A", now.Add(40*time.Minute))
 		// B is undated, as in the report: it is the newest old commit by
 		// the time compact runs.
-		embeddedCommit(t, conn, "UPDATE issues SET title = ? WHERE id = ?", []any{"ORIGINAL", f.issueID},
+		embeddedCommit(t, conn, "UPDATE issues SET title = ?, updated_at = ? WHERE id = ?", []any{"ORIGINAL", stampB, f.issueID},
 			"repro: revert to ORIGINAL", time.Time{})
 		rows, err := conn.QueryContext(t.Context(), "SELECT commit_hash, date FROM dolt_log ORDER BY commit_order DESC LIMIT 2")
 		if err != nil {
@@ -628,5 +644,39 @@ func TestEmbeddedCompactAbortsDivergentReplay(t *testing.T) {
 	}
 	if after := readCompactRefState(t, f.beadsDir); after != before {
 		t.Errorf("main state after aborted compact = %+v, want unchanged %+v", after, before)
+	}
+}
+
+// TestEmbeddedCompactAbortsConflictingReplay is the other order of events of
+// TestEmbeddedCompactAbortsDivergentReplay: A and B carry different updated_at
+// values (the two edits fell into different seconds), so the replay of A on top
+// of B stops at a merge conflict instead of applying cleanly. Compact must
+// still abort, leave main as it was, and remove its temp branch.
+func TestEmbeddedCompactAbortsConflictingReplay(t *testing.T) {
+	if os.Getenv("BEADS_TEST_EMBEDDED_DOLT") != "1" {
+		t.Skip("set BEADS_TEST_EMBEDDED_DOLT=1 to run embedded dolt integration tests")
+	}
+	t.Parallel()
+
+	f := setupStraddledCutoffStamped(t, "cr", "2026-01-01 00:00:00", "2026-01-01 00:00:01")
+	before := readCompactRefState(t, f.beadsDir)
+
+	var compactErr error
+	withEmbeddedConn(t, f.beadsDir, func(conn *sql.Conn) {
+		var root string
+		if err := conn.QueryRowContext(t.Context(), "SELECT commit_hash FROM dolt_log ORDER BY commit_order ASC LIMIT 1").Scan(&root); err != nil {
+			t.Fatalf("read root commit: %v", err)
+		}
+		compactErr = versioncontrolops.Compact(t.Context(), conn, root, f.b.Hash, before.head, before.logCount-1, []string{f.a.Hash})
+	})
+	if compactErr == nil || !strings.Contains(compactErr.Error(), `compact step "cherry-pick`) || !strings.Contains(compactErr.Error(), "Merge conflict detected") {
+		t.Errorf("Compact error = %v, want the cherry-pick merge conflict abort", compactErr)
+	}
+
+	if got := bdShow(t, f.bd, f.dir, f.issueID).Title; got != "ORIGINAL" {
+		t.Errorf("title after aborted compact = %q, want %q", got, "ORIGINAL")
+	}
+	if after := readCompactRefState(t, f.beadsDir); after != before {
+		t.Errorf("main state after aborted compact = %+v, want unchanged %+v (tmpBranch counts compact-tmp)", after, before)
 	}
 }
