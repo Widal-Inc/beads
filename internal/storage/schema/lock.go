@@ -277,6 +277,10 @@ func MigrateUpWithLock(ctx context.Context, conn *sql.Conn, databaseName string,
 		}
 	}
 
+	// Everything from here on may change the layout, so a snapshot of it that
+	// the caller's context carries (TableFacts) stops being good.
+	InvalidateTableFacts(ctx)
+
 	lockName := MigrationLockName(databaseName)
 	if err := AcquireMigrationLock(ctx, conn, lockName); err != nil {
 		return 0, err

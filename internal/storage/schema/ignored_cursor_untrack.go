@@ -108,6 +108,10 @@ func readIgnoredCursorState(ctx context.Context, db DBConn, qualifier string) (i
 	}
 	state.needsUntrack = needsUntrack
 
+	if exists, known := factsTableExists(ctx, ignoredCursorUntrackTempTable); known {
+		state.strayScratch = exists
+		return state, nil
+	}
 	stray, err := schemaTableExists(ctx, db, ignoredCursorUntrackTempTable)
 	if err != nil {
 		return state, fmt.Errorf("probing %s: %w", ignoredCursorUntrackTempTable, err)

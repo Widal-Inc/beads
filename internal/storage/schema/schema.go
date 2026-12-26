@@ -651,6 +651,10 @@ func MigrateUpTo(ctx context.Context, db DBConn, maxVersion int) (int, error) {
 }
 
 func MigrateUp(ctx context.Context, db DBConn) (int, error) {
+	// A migration pass changes the layout it reads, so it never answers from a
+	// snapshot of it (TableFacts): hide any the caller's context carries.
+	ctx = withoutTableFacts(ctx)
+
 	// Re-assert the canonical dolt_ignore patterns before anything else, and
 	// in particular before the migrationWorkNeeded short-circuit: a database
 	// whose migration cursors arrived at-latest without executing the seeding
@@ -1298,22 +1302,36 @@ func (m migrationSource) bootstrapSQL() string {
 // we still compare the Field name exactly because '_' is a LIKE single-character
 // wildcard.
 func (m migrationSource) hasContentHashColumn(ctx context.Context, db DBConn) (bool, error) {
-	//nolint:gosec // G201: m.cursorTable is a hardcoded constant; the LIKE literal is fixed.
-	rows, err := db.QueryContext(ctx, "SHOW COLUMNS FROM "+m.cursorTable+" LIKE 'content_hash'")
+	return showColumnExists(ctx, db, m.cursorTable, "content_hash")
+}
+
+// showColumnExists reports whether table carries column, asked with SHOW
+// COLUMNS ... LIKE, which Dolt answers from the one table. A table that does
+// not exist has no such column (SHOW COLUMNS errors on it, so a caller that is
+// not sure the table is there must not use this on a pooled connection it
+// still needs: a failing statement pins the session to its old catalog,
+// be-bv7x).
+//
+// table and column are package constants. The LIKE narrows the result, but the
+// Field name is still compared exactly because '_' is a LIKE single-character
+// wildcard.
+func showColumnExists(ctx context.Context, db DBConn, table, column string) (bool, error) {
+	//nolint:gosec // G201: table and column are hardcoded constants.
+	rows, err := db.QueryContext(ctx, "SHOW COLUMNS FROM "+table+" LIKE '"+column+"'")
 	if err != nil {
 		// SHOW COLUMNS errors on a missing table; the old INFORMATION_SCHEMA
-		// probe returned count 0 instead. Preserve that: an absent cursor table
-		// has no content_hash column.
+		// probe returned count 0 instead. Preserve that: an absent table has
+		// no such column.
 		if dberrors.IsTableNotExist(err) {
 			return false, nil
 		}
-		return false, fmt.Errorf("checking %s.content_hash: %w", m.cursorTable, err)
+		return false, fmt.Errorf("checking %s.%s: %w", table, column, err)
 	}
 	defer func() { _ = rows.Close() }()
 
 	cols, err := rows.Columns()
 	if err != nil {
-		return false, fmt.Errorf("checking %s.content_hash: %w", m.cursorTable, err)
+		return false, fmt.Errorf("checking %s.%s: %w", table, column, err)
 	}
 	// SHOW COLUMNS returns Field, Type, Null, Key, Default, Extra (and possibly
 	// more on some servers); scan every column into RawBytes and read the first
@@ -1325,14 +1343,14 @@ func (m migrationSource) hasContentHashColumn(ctx context.Context, db DBConn) (b
 	}
 	for rows.Next() {
 		if err := rows.Scan(dest...); err != nil {
-			return false, fmt.Errorf("checking %s.content_hash: %w", m.cursorTable, err)
+			return false, fmt.Errorf("checking %s.%s: %w", table, column, err)
 		}
-		if len(cells) > 0 && string(cells[0]) == "content_hash" {
+		if len(cells) > 0 && string(cells[0]) == column {
 			return true, nil
 		}
 	}
 	if err := rows.Err(); err != nil {
-		return false, fmt.Errorf("checking %s.content_hash: %w", m.cursorTable, err)
+		return false, fmt.Errorf("checking %s.%s: %w", table, column, err)
 	}
 	return false, nil
 }
@@ -1418,15 +1436,24 @@ func (m migrationSource) currentVersion(ctx context.Context, db DBConn) (int, er
 	// not-yet-created cursor table poisons the pooled connection: tables
 	// created afterwards on other connections stay invisible to this one for
 	// the rest of its life in the pool (be-bv7x).
-	var cursorExists int
-	if err := db.QueryRowContext(ctx,
-		"SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name = ?",
-		m.cursorTable,
-	).Scan(&cursorExists); err != nil {
-		return 0, fmt.Errorf("probing %s existence: %w", m.cursorTable, err)
-	}
-	if cursorExists == 0 {
-		return 0, nil
+	//
+	// An open that already read the layout in one query (TableFacts) answers
+	// this from that read instead of asking again.
+	if exists, known := factsTableExists(ctx, m.cursorTable); known {
+		if !exists {
+			return 0, nil
+		}
+	} else {
+		var cursorExists int
+		if err := db.QueryRowContext(ctx,
+			"SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name = ?",
+			m.cursorTable,
+		).Scan(&cursorExists); err != nil {
+			return 0, fmt.Errorf("probing %s existence: %w", m.cursorTable, err)
+		}
+		if cursorExists == 0 {
+			return 0, nil
+		}
 	}
 
 	var current int
@@ -1529,6 +1556,9 @@ func (m migrationSource) cursorRealityFloor(ctx context.Context, db DBConn) (int
 // issueRowCounter is: it lets the cursor-reality tests exercise the real
 // decision without a live database.
 var sentinelTableExists = func(ctx context.Context, db DBConn, table string) (bool, error) {
+	if exists, known := factsTableExists(ctx, table); known {
+		return exists, nil
+	}
 	var n int
 	if err := db.QueryRowContext(ctx,
 		`SELECT COUNT(*) FROM INFORMATION_SCHEMA.TABLES
@@ -1539,7 +1569,19 @@ var sentinelTableExists = func(ctx context.Context, db DBConn, table string) (bo
 	return n > 0, nil
 }
 
-var sentinelColumnExists = schemaColumnExists
+var sentinelColumnExists = func(ctx context.Context, db DBConn, table, column string) (bool, error) {
+	// With the layout already read (TableFacts), the column question needs no
+	// INFORMATION_SCHEMA scan, which Dolt cannot narrow to one table: a table
+	// that is not there has no column, and one that is there is asked with
+	// SHOW COLUMNS, which cannot fail on it.
+	if exists, known := factsTableExists(ctx, table); known {
+		if !exists {
+			return false, nil
+		}
+		return showColumnExists(ctx, db, table, column)
+	}
+	return schemaColumnExists(ctx, db, table, column)
+}
 
 func (m migrationSource) pendingVersions(ctx context.Context, db DBConn) ([]int, error) {
 	current, err := m.currentVersion(ctx, db)

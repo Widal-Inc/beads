@@ -2107,6 +2107,18 @@ func newServerMode(ctx context.Context, cfg *Config) (*DoltStore, error) {
 	// >=), so without this guard a writable open would proceed and later queries
 	// would fail with cryptic unknown-column errors instead of a clear
 	// "upgrade bd" message (the stale-binary incident behind #4135/#4137).
+	//
+	// A writable open goes on to ask the same layout questions again: the
+	// migration gate, then the converged probe. Read which of the tables they
+	// ask about exist once, in one query, and let all of them answer from that
+	// (schema.TableFacts). It is only good for the read-only part of the open:
+	// taking the migration lock invalidates it. A failed read just means each
+	// probe asks for itself, as it always did.
+	if !cfg.ReadOnly && !cfg.Gateway {
+		if facts, factsErr := schema.LoadTableFacts(ctx, db); factsErr == nil {
+			ctx = schema.WithTableFacts(ctx, facts)
+		}
+	}
 	if err := schema.CheckForwardDrift(ctx, db); err != nil {
 		return nil, err
 	}
@@ -2605,13 +2617,20 @@ func assertGatewaySessionDatabase(ctx context.Context, db *sql.DB, want string) 
 	}
 }
 
+// openSQLDB opens a pool to the Dolt server. It is a variable only so a test
+// can put a statement counter between the store and the driver; production
+// always uses the MySQL driver.
+var openSQLDB = func(dsn string) (*sql.DB, error) {
+	return sql.Open("mysql", dsn)
+}
+
 // openServerConnection connects to (and if needed creates) the target database
 // on a dolt sql-server via MySQL protocol. See serverConnFacts for what the
 // returned facts mean and why they are not a single bool.
 func openServerConnection(ctx context.Context, cfg *Config) (*sql.DB, string, serverConnFacts, error) {
 	connStr := buildServerDSN(cfg, cfg.Database)
 
-	db, err := sql.Open("mysql", connStr)
+	db, err := openSQLDB(connStr)
 	if err != nil {
 		return nil, "", serverConnFacts{}, fmt.Errorf("failed to open Dolt server connection: %w", err)
 	}
@@ -3154,7 +3173,7 @@ func (s *DoltStore) openMigrationDB() (*sql.DB, error) {
 	}
 	cfg.ReadTimeout = 0
 	cfg.WriteTimeout = 0
-	db, err := sql.Open("mysql", cfg.FormatDSN())
+	db, err := openSQLDB(cfg.FormatDSN())
 	if err != nil {
 		return nil, fmt.Errorf("failed to open migration connection: %w", err)
 	}
@@ -3176,7 +3195,7 @@ func (s *DoltStore) rebuildPoolAfterMigration(ctx context.Context, applied int) 
 		return nil
 	}
 
-	newDB, err := sql.Open("mysql", s.connStr)
+	newDB, err := openSQLDB(s.connStr)
 	if err != nil {
 		return fmt.Errorf("rebuild pool after migration: %w", err)
 	}
