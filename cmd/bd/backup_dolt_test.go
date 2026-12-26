@@ -252,8 +252,12 @@ func TestDoltBackupSizeFromSizer(t *testing.T) {
 }
 
 func TestShowDoltBackupStatusJSON_NilWhenNotConfigured(t *testing.T) {
-	t.Parallel()
-	// When no .beads dir exists, should return configured=false
+	// When no .beads dir exists, should return configured=false. The workspace
+	// lookup reads BEADS_DIR and the working directory, so both are pinned to a
+	// fixture with no .beads dir instead of whatever the session inherited.
+	isolateAmbientBeadsEnv(t)
+	t.Setenv("HOME", t.TempDir())
+	t.Chdir(t.TempDir())
 	result := showDoltBackupStatusJSON()
 	configured, ok := result["configured"].(bool)
 	if !ok || configured {

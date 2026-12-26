@@ -503,6 +503,9 @@ func TestInitProxiedServerRefusesHistoricalExternalWorkspaceBeforeMutation(t *te
 }
 
 func TestLegacyGuardUsesSelectedTargetSharedServerConfig(t *testing.T) {
+	// The subprocesses start from os.Environ(), so clear what the session
+	// exported (shared server, BD_* spellings, BEADS_DIR) before they copy it.
+	isolateAmbientBeadsEnv(t)
 	bd := buildBDUnderTest(t)
 	selectors := []struct {
 		name string
