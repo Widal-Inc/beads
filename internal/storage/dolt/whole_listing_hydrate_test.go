@@ -160,6 +160,29 @@ func TestWholeListingReadsLabelsAndEdgesInOneStatement(t *testing.T) {
 		t.Errorf("whole listing carries %d dependency edges, want 5", edges)
 	}
 
+	// The narrow listing that list-shaped callers use reads its labels the same
+	// way, and returns the same labels as the batched read of the full rows.
+	before = len(rec.snapshot())
+	summaries, err := store.SearchIssueSummaries(ctx, "", types.IssueFilter{})
+	if err != nil {
+		t.Fatalf("whole summary listing: %v", err)
+	}
+	summaryLabels, _ := relationStatements(rec.snapshot()[before:])
+	if summaryLabels != 1 {
+		t.Errorf("whole summary listing read labels with %d statements, want 1", summaryLabels)
+	}
+	if len(summaries) != issueCount {
+		t.Fatalf("whole summary listing returned %d rows, want %d", len(summaries), issueCount)
+	}
+	for i := range summaries {
+		if summaries[i].ID != batched[i].ID {
+			t.Fatalf("summary row %d: got %s, want %s", i, summaries[i].ID, batched[i].ID)
+		}
+		if !reflect.DeepEqual(summaries[i].Labels, batched[i].Labels) {
+			t.Fatalf("%s: summary labels %v, full-row labels %v", summaries[i].ID, summaries[i].Labels, batched[i].Labels)
+		}
+	}
+
 	// A small search stays as it was: one statement per relation, by id.
 	small := types.IssueFilter{IncludeDependencies: true, IDs: []string{issues[0].ID, issues[1].ID}}
 	before = len(rec.snapshot())

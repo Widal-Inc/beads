@@ -263,15 +263,21 @@ func missingOptionalWispTable(err error) bool {
 // hydrateSummaryLabels bulk-loads labels for the given summaries. Mirrors the
 // label half of hydrateIssueLabelsAndDeps; types.IssueSummary has no
 // Dependencies field, so there is no dependency-hydration half to mirror.
-func hydrateSummaryLabels(ctx context.Context, tx DBTX, tables FilterTables, summaries []*types.IssueSummary, filter types.IssueFilter) error {
+func hydrateSummaryLabels(ctx context.Context, tx DBTX, tables FilterTables, summaries []*types.IssueSummary, filter types.IssueFilter, scope *resultScope) error {
 	if filter.SkipLabels {
 		return nil
 	}
-	ids := make([]string, len(summaries))
-	for i, s := range summaries {
-		ids[i] = s.ID
+	var labelMap map[string][]string
+	var err error
+	if scope != nil {
+		labelMap, err = getLabelsForScope(ctx, tx, tables.Labels, scope)
+	} else {
+		ids := make([]string, len(summaries))
+		for i, s := range summaries {
+			ids[i] = s.ID
+		}
+		labelMap, err = GetLabelsForIssuesFromTableInTx(ctx, tx, tables.Labels, ids)
 	}
-	labelMap, err := GetLabelsForIssuesFromTableInTx(ctx, tx, tables.Labels, ids)
 	if err != nil {
 		return fmt.Errorf("hydrate summary labels: %w", err)
 	}

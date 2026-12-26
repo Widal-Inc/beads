@@ -7,31 +7,28 @@ the library does about each, and why.
 
 ## Opening a store that is already current
 
-A writable open used to ask `INFORMATION_SCHEMA` whether tables and columns
-existed about a dozen times: the forward-drift guard, the migration gate, the
-converged probe, the sentinel probes of the ignored series and the untrack
-scratch-table probe each asked for themselves. Dolt scans its whole catalog for
-each such question, so a program that opens the database again and again paid
-for it every time.
+A writable open used to ask `INFORMATION_SCHEMA.TABLES` and
+`INFORMATION_SCHEMA.COLUMNS` whether tables and columns existed about a dozen
+times. Dolt scans its whole catalog for each such question, so a program that
+opens the database again and again paid for it every time.
 
-The open now reads the presence of every table those probes ask about with one
-`INFORMATION_SCHEMA.TABLES` statement (`schema.LoadTableFacts`) and carries the
-answer in the context for the read-only phase of the open only. The answer is
-dropped before the migration lock is taken, and `MigrateUp` never sees it, so
-every repair still reads the live schema. An old or damaged layout is repaired
-exactly as before.
+This line no longer does. The open's probes ask `SHOW TABLES` (one listing,
+shared by the read-only converged check through `withTableListing`) and
+`SHOW COLUMNS ... LIKE` (about a millisecond, and only after the table is known
+to exist: a failing statement pins a Dolt session to its old catalog snapshot,
+so a probe must not be the statement that fails). The only `INFORMATION_SCHEMA`
+reads left are of `schemata`, which lists databases and not tables.
 
-Column checks use `SHOW COLUMNS ... LIKE`, which Dolt answers in about a
-millisecond, and only after the table is known to exist: a failing statement
-pins a Dolt session to its old catalog snapshot, so a probe must not be the
-statement that fails. `INFORMATION_SCHEMA.COLUMNS` is not used, because Dolt
-does not push its predicate down and the statement costs about a hundred
-milliseconds.
+`TestSecondOpenOfACurrentDatabaseAsksFewSchemaQuestions` keeps that true. It
+counts the statements a second open of a current database sends to a real
+server and fails when one reads `INFORMATION_SCHEMA.TABLES` or `.COLUMNS`, or
+when the `schemata` reads or the `SHOW` forms grow past a bound set just above
+what the open sends now.
 
 Of the options considered, skipping the repair checks when versions look
 current was rejected: it trusts a version number to vouch for a layout, and the
 repairs exist for the cases where it does not. A read-only open was rejected
-for this change because the programs in question write.
+because the programs in question write.
 
 The embedded store's own open and the proxied path are not changed here.
 
