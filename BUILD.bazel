@@ -248,6 +248,8 @@ go_test(
     srcs = [
         "beads_gated_test.go",
         "beads_test.go",
+        "change_reader_cgo_test.go",
+        "change_reader_test.go",
         "claim_roundtrip_test.go",
         "claim_test.go",
         "errors_test.go",
