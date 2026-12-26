@@ -274,3 +274,52 @@ func TestReadyWorkWithoutLimitKeepsTheWispRowOfAnIDInBothTables(t *testing.T) {
 		}
 	}
 }
+
+// TestReadyWorkWithoutLimitKeepsAnItemWithAStaleBlockedFlag: the ready
+// condition also names the ids whose blocked flag is out of date (a flag set
+// with no edge behind it), and those ids come as further arguments of the
+// condition. The statement for the rows and the statement for the labels both
+// repeat the whole condition, so both need all of its arguments: with one
+// flagged item in a list of more than two batches, the read without a limit
+// must return the same rows and labels as the read under a limit.
+func TestReadyWorkWithoutLimitKeepsAnItemWithAStaleBlockedFlag(t *testing.T) {
+	ctx := context.Background()
+	store, _ := openReadyWholeStore(t, ctx)
+
+	issues := seedReadyList(t, ctx, store, 530)
+	flagged := issues[7].ID // labeled: i%10 != 0
+	if _, err := store.db.ExecContext(ctx, "UPDATE issues SET is_blocked = 1 WHERE id = ?", flagged); err != nil {
+		t.Fatalf("flag %s as blocked with no edge behind it: %v", flagged, err)
+	}
+
+	for _, policy := range []types.SortPolicy{types.SortPolicyPriority, types.SortPolicyOldest} {
+		filter := types.WorkFilter{SortPolicy: policy}
+		whole, err := store.GetReadyWork(ctx, filter)
+		if err != nil {
+			t.Fatalf("ready read without a limit: %v", err)
+		}
+		limited := filter
+		limited.Limit = 100000
+		batched, err := store.GetReadyWork(ctx, limited)
+		if err != nil {
+			t.Fatalf("ready read under a limit: %v", err)
+		}
+		sameReadyAnswer(t, string(policy)+": without a limit against under a limit", whole, batched)
+
+		found := false
+		for _, issue := range whole {
+			if issue.ID == flagged {
+				found = true
+				if len(issue.Labels) == 0 {
+					t.Errorf("%s came back with no labels", flagged)
+				}
+			}
+		}
+		if !found {
+			t.Errorf("%s (a stale blocked flag, no edge) is missing from a list of %d", flagged, len(whole))
+		}
+		if len(whole) != len(issues) {
+			t.Errorf("ready read returned %d rows, want %d", len(whole), len(issues))
+		}
+	}
+}
