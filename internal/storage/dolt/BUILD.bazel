@@ -352,6 +352,8 @@ go_test(
         "readonly_server_policy_test.go",
         "ready_claimer_contract_test.go",
         "ready_counter_contract_test.go",
+        "ready_work_custom_status_test.go",
+        "ready_work_whole_test.go",
         "refusing_sql_server_test.go",
         "relations_contract_test.go",
         "releaser_contract_test.go",
