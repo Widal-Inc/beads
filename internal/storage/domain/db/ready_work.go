@@ -23,12 +23,53 @@ func buildReadyWorkOrder(policy types.SortPolicy) sqlbuild.ReadyWorkOrder {
 	return sqlbuild.BuildReadyWorkOrder(policy, "sort_created", "sort_priority")
 }
 
+// readyActiveStatuses holds the names of the custom statuses of category
+// "active", read once per ready read and shared by the conditions of the
+// issues and of the wisps. lookedUp is false when the filter does not need
+// them.
+type readyActiveStatuses struct {
+	names    []string
+	lookedUp bool
+}
+
+// lookupReadyActiveStatuses reads the active custom statuses for a singular
+// open filter, on the read's own runner and with no cache, so a status added
+// a moment ago counts at once. Naming them in the condition lets the index on
+// the status exclude the closed items, which a subquery on custom_statuses
+// inside an OR does not. It reads the table only, as the subquery it replaces
+// does: no fallback to the settings. A failed lookup fails the read.
+func (r *issueSQLRepositoryImpl) lookupReadyActiveStatuses(ctx context.Context, filter types.WorkFilter) (readyActiveStatuses, error) {
+	if filter.Status != types.StatusOpen {
+		return readyActiveStatuses{}, nil
+	}
+	rows, err := r.runner.QueryContext(ctx, "SELECT name FROM custom_statuses WHERE category = 'active' ORDER BY name")
+	if err != nil {
+		return readyActiveStatuses{}, fmt.Errorf("get ready work: read active custom statuses: %w", err)
+	}
+	defer rows.Close()
+	out := readyActiveStatuses{lookedUp: true}
+	for rows.Next() {
+		var name string
+		if err := rows.Scan(&name); err != nil {
+			return readyActiveStatuses{}, fmt.Errorf("get ready work: scan active custom status: %w", err)
+		}
+		out.names = append(out.names, name)
+	}
+	if err := rows.Err(); err != nil {
+		return readyActiveStatuses{}, fmt.Errorf("get ready work: read active custom statuses: %w", err)
+	}
+	return out, nil
+}
+
 // buildReadyWorkPredicates computes the ID sets the ready-work WHERE clause
 // needs (children of deferred parents, parent descendants), then delegates
 // the clause text to sqlbuild so both stacks share ready semantics. Unlike
 // the classic stack, ORDER BY and LIMIT are applied at the UNION outer query.
-func (r *issueSQLRepositoryImpl) buildReadyWorkPredicates(ctx context.Context, filter types.WorkFilter, tables filterTables) (*readyWorkPredicates, error) {
-	var inputs sqlbuild.ReadyWorkWhereInputs
+func (r *issueSQLRepositoryImpl) buildReadyWorkPredicates(ctx context.Context, filter types.WorkFilter, tables filterTables, active readyActiveStatuses) (*readyWorkPredicates, error) {
+	inputs := sqlbuild.ReadyWorkWhereInputs{
+		ActiveStatusesLookedUp: active.lookedUp,
+		ActiveStatuses:         active.names,
+	}
 	if !filter.IncludeDeferred {
 		deferredChildIDs, dcErr := r.getChildrenOfDeferredParents(ctx)
 		if dcErr != nil {

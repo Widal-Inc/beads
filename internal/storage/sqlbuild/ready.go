@@ -78,6 +78,14 @@ type ReadyWorkWhereInputs struct {
 	// ParentDescendantIDs are the transitive descendants of *filter.ParentID;
 	// consulted only when filter.ParentID != nil.
 	ParentDescendantIDs []string
+	// ActiveStatusesLookedUp says the caller read the names of the custom
+	// statuses of category "active" (ActiveStatuses, possibly none). Only a
+	// singular open filter uses them: the clause then names every status
+	// that counts as ready, so an index on the status can be used. If the
+	// caller did not look them up, the clause asks the custom_statuses table
+	// itself in a subquery, which gives the same answer more slowly.
+	ActiveStatusesLookedUp bool
+	ActiveStatuses         []string
 }
 
 // BuildReadyWorkWhere renders the full ready-work WHERE clause for one table
@@ -99,12 +107,26 @@ func BuildReadyWorkWhere(filter types.WorkFilter, tables FilterTables, in ReadyW
 		// eligible set: built-in open plus category-active custom statuses,
 		// matching the ready_issues view since migration 0025 (GH#5831).
 		// Any other singular status stays exact.
-		if filter.Status == types.StatusOpen {
-			statusClause = "(status = ? OR status IN (SELECT name FROM custom_statuses WHERE category = 'active'))"
-		} else {
+		switch {
+		case filter.Status != types.StatusOpen:
 			statusClause = "status = ?"
+			args = append(args, string(filter.Status))
+		case in.ActiveStatusesLookedUp:
+			// The caller looked the active custom statuses up: name them,
+			// "open" first, so the index on the status can be used.
+			names := []string{string(types.StatusOpen)}
+			for _, name := range in.ActiveStatuses {
+				if name != string(types.StatusOpen) {
+					names = append(names, name)
+				}
+			}
+			ph, statusArgs := InPlaceholders(names)
+			statusClause = fmt.Sprintf("status IN (%s)", ph)
+			args = append(args, statusArgs...)
+		default:
+			statusClause = "(status = ? OR status IN (SELECT name FROM custom_statuses WHERE category = 'active'))"
+			args = append(args, string(filter.Status))
 		}
-		args = append(args, string(filter.Status))
 	case len(filter.Statuses) > 0:
 		ph, statusArgs := InPlaceholders(filter.Statuses)
 		statusClause = fmt.Sprintf("status IN (%s)", ph)
