@@ -241,6 +241,61 @@ func AsIssueClaimer(s Storage) (IssueClaimer, bool) {
 	return c, ok
 }
 
+// TableHashes are the content hashes of the issues, dependencies and labels
+// tables, from dolt_hashof_table. An uncommitted change to one of them moves
+// its hash; a write to the wisps tables alone moves none. See ReadChanges.
+type TableHashes = storage.TableHashes
+
+// ChangeTx is what a program that polls the database for changes reads in one
+// transaction: TableHashes, and SearchWispsPlane, which reads the wisps tables
+// alone (no-history rows included) because the hashes do not cover them. Both
+// see the same snapshot. It is valid only inside the callback of ReadChanges.
+type ChangeTx = storage.ChangeTx
+
+// ChangeReader is the optional surface behind ReadChanges. Reach it via
+// AsChangeReader, or call ReadChanges directly.
+type ChangeReader = storage.ChangeReader
+
+// AsChangeReader returns the ChangeReader view of s, or (nil, false) when the
+// backing store cannot take table hashes (a served city reached over the wire).
+//
+// Unlike the narrow surfaces above, ChangeReader is not part of the engine
+// interface, so a decorator that embeds storage.DoltStorage does not promote
+// it. AsChangeReader therefore follows the decorators' Unwrap chain until it
+// finds a store that has it.
+func AsChangeReader(s Storage) (ChangeReader, bool) {
+	var cur any = s
+	for {
+		if r, ok := cur.(ChangeReader); ok {
+			return r, true
+		}
+		u, ok := cur.(storage.Unwrapper)
+		if !ok {
+			return nil, false
+		}
+		cur = u.Unwrap()
+	}
+}
+
+// ReadChanges answers "did anything change" for a program that polls the
+// database: inside one read transaction it calls fn with a ChangeTx, whose
+// TableHashes and SearchWispsPlane read the same snapshot. The program can
+// compare the hashes with its last look, and read the wisps only when it must,
+// at a cost far below listing the tables.
+//
+// fn may run more than once when the store retries a transient failure, so it
+// must not keep results from an earlier attempt.
+//
+// A store that cannot take table hashes answers *ErrUnsupported: test for it
+// with errors.As and fall back to listing.
+func ReadChanges(ctx context.Context, s Storage, fn func(ChangeTx) error) error {
+	r, ok := AsChangeReader(s)
+	if !ok {
+		return &ErrUnsupported{Op: "ReadChanges", Backend: "this storage backend"}
+	}
+	return r.ReadChanges(ctx, fn)
+}
+
 // Compile-time drift guards: the full engine interface storage.DoltStorage must
 // satisfy each narrow public surface, so a signature change to the claim / event
 // / dependents methods on the engine breaks the build here instead of silently
