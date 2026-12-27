@@ -8,13 +8,13 @@ import re
 ROOT = Path(__file__).resolve().parents[2]
 REPO = "Widal-Inc/beads"
 REPO_ID = 1478909940
-PLAN = "cbe754633c5a6d7d7fa034971cc9121026e1b104b955dc4927b927206fc5ca11"
-TRIAL = "49463b0cbb877cb94217e34e614823bef8c08dbff311af1eb3d382bfb265d6d2"
+PLAN = "880a5435ebee1f07765dc2ccff446585996765646bd5cd0acdd6434e2360e772"
+TRIAL = "0319c5b6c0452091bbf16df393b70ad2715bbacc24c06eda344380ce28103773"
 PR = "25f2d9360262ce21eecab393779dd1f0fe3cbb38eb648eab242d334e12b44845"
 # Pins in the protected verifier, independent of the PR and collector inputs.
 SOURCES = {
     ".github/hosted-trial/workflow.yml": TRIAL,
-    ".github/hosted-trial/identity.py": "3f5ad7d2b1ba6d353fbb80ea112743fc55a5d801fe593c958c318ddcf845bbe6",
+    ".github/hosted-trial/identity.py": "991f2ec32249806ccbf8e8381674daf140319bb4b0d4fa20aeeaa65c88507edf",
     ".github/hosted-trial/run.py": "68adbf0574ab39b910aa9277ba48dc0e4eb7ddb0a56f0ef7a3587ec6815dc8af",
     ".github/hosted-trial/verify.py": "6a894c57d9b7d29f172d69a56889abc3d3e6db067ebda999515a9a272207756b",
     ".github/hosted-trial/setup.sh": "cd0d089cbb7ea68e6821d424c6dcd0767b100df62f4b95946076128008917905",
@@ -95,7 +95,7 @@ def inventory(core):
         if job == "test":
             # All literal go_library and go_binary targets in the reviewed tree.
             require(set(core) == {"go", "other"} and sha(canonical(core["go"])) ==
-                    "c045bde89879f9c0586b3b0b81ba89b052138bc24c4059c8404dfbe5ef963de4",
+                    "1e4dd956a176a662e2da3eb45b49383a32a37c18030f6f5e3350599f73ddc4e2",
                     "core Go target drift")
             core = core["go"] + core["other"]
             require(len(core) == len(set(core)) and
@@ -118,7 +118,7 @@ def inventory(core):
                     *["build pure " + t for t in ("//cmd/bd:bd", BD, *START)],
                     *["startup pure " + t for t in START], "test pure " + BD + " 1"]
     build = read(ROOT / "tools/bazel/BUILD.bazel",
-                 "a4a8cfdc0c310d68d0b466716489f89b49fa4668865039201ec74f3f97f4b74c", 131072)
+                 "7f14bc139fdbeeb6d36acbcb2201ff44ca5636db840ef375c87c85848eab4f03", 131072)
     block = build.split("# --- begin release_cross ")[1].split("# --- end release_cross")[0]
     targets = [("//tools/bazel" + t if t.startswith(":") else t)
                for t in re.findall(r'^        "([^"]+)",$', block, re.M)]
@@ -244,7 +244,7 @@ def check_cases(key, cases, manifests):
             manifests.setdefault(label, {})[int(shard)] = names
         if config == "pure":
             source = read(ROOT / ".github/workflows/bazel.yml",
-                          "e49981131a719ecdc2c5b5d1b2bc032478b724e5816eb6871a6e4bf23e18384b", 524288)
+                          "acecffefbdc4df4a6fc0c68cac6544ac957e6601a5596377cb0cf4b1da4569ca", 524288)
             pattern, = re.findall(r"^ +PURE_CMD_BD_TESTS: '([^']+)'", source, re.M)
             require(passed == cases.keys() and all(re.match(pattern, n) for n in passed)
                     and all(any(n.startswith("Test" + family) for n in passed)
