@@ -175,6 +175,19 @@ def validate_runs(runs, subject):
 
 # SHA256 of sorted top-level names per shard, in shard order. Regenerate
 # independently with the four list-only selectors and managed_local_shards.txt.
+# A pin can also be rebuilt from the source tree alone, with no list-only
+# output of a run. From the root of a clean checkout:
+#   python3 -B - <<'EOF'
+#   import sys
+#   sys.path.insert(0, '.github/hosted-trial')
+#   import coverage_review as r
+#   from test_coverage_review import shard_cases
+#   for label, shards in shard_cases(synthetic=False).items():
+#       now = r.sha(r.canonical(shards))
+#       print('same' if now == r.MANIFESTS.get(label) else 'CHANGED', label, now)
+#   EOF
+# A line that prints CHANGED gives the value to pin. Every new, renamed or
+# moved top-level test in these targets changes one.
 MANIFESTS = {
     "//cmd/bd:bd_embedded_test": "48143f4691d0fe7fb8557aa57ebee88854fc5fa06a2c9f254b96d0d4472fda62",
     "//cmd/bd:bd_embedded_part2_test": "e3969a4c46c87c07d9b1f03da39964a8b00ca22a62c0588c9f6784c49b3861bf",
