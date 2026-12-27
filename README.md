@@ -10,7 +10,7 @@
 [![npm version](https://img.shields.io/npm/v/@beads/bd)](https://www.npmjs.com/package/@beads/bd)
 [![PyPI](https://img.shields.io/pypi/v/beads-mcp)](https://pypi.org/project/beads-mcp/)
 
-This README and the [documentation](https://beads.gascity.com/) cover [Beads 1.4.1](https://github.com/gastownhall/beads/releases/tag/v1.4.1), upstream's latest stable release. This fork's `bd` reports version 1.4.1 (with a `-widal.N` suffix in the fork's release builds) and is built from upstream `main` (the start of upstream's 1.5.0 branch, commit `eaf5b2b83`) plus the fork's patches, so it is not the 1.4.1 release. Where it differs, the page says so; behavior added on `main` after 1.4.1 is covered in the [recovery playbooks](docs/recovery/init-safety.md) and in `bd help`, and the rest of the pages may describe 1.4.1 behavior this build does not have.
+This README and the [documentation](https://beads.gascity.com/) cover [Beads 1.4.1](https://github.com/gastownhall/beads/releases/tag/v1.4.1), upstream's latest stable release. This fork's `bd` reports version 1.4.1 when built from this source, and the fork's release builds report the number of their own release (such as 1.3.5); it is built from upstream `main` (the start of upstream's 1.5.0 branch, commit `eaf5b2b83`) plus the fork's patches, so it is not the 1.4.1 release. Where it differs, the page says so; behavior added on `main` after 1.4.1 is covered in the [recovery playbooks](docs/recovery/init-safety.md) and in `bd help`, and the rest of the pages may describe 1.4.1 behavior this build does not have.
 
 Beads provides a persistent, structured memory for coding agents. It replaces messy markdown plans with a dependency-aware graph, allowing agents to handle long-horizon tasks without losing context.
 
