@@ -329,6 +329,7 @@
 100 62 TestEmbeddedReadyBlockersAndLabels
 100 62 TestEmbeddedUnclaimIfAssigneeCLI
 
+100 63 TestEmbeddedCompactAbortsConflictingReplay
 100 63 TestEmbeddedDepAndLinkBatchAutoCommitDoesNotAdvanceHead
 100 63 TestEmbeddedGateCheckLimitCountsOnlyLiveGates
 100 63 TestEmbeddedIfRevisionDeletePreflightGoneParentIsPreconditionFailed
