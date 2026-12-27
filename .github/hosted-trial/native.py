@@ -11,7 +11,7 @@ from identity import require
 import run
 
 WORKFLOW = identity.NATIVE_WORKFLOW
-WORKFLOW_SHA256 = "aba8f6995b6bce571a60e2a236e3f5ad24b5613e194173eca9b9612f3212af93"
+WORKFLOW_SHA256 = "982dcec2af7cd6c71d42fbc103f907419910ec2c59cdeb4af83c6bf50613d751"
 WINDOWS_JOBS = (identity.WINDOWS, *review.WINDOWS)
 
 # Keep package-wide commands intact. Some tests are Unix-only, so demand

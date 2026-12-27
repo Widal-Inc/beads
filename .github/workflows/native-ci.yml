@@ -1455,7 +1455,7 @@ jobs:
                 or workflow != env["GITHUB_WORKFLOW_REF"] or revision != env["GITHUB_WORKFLOW_SHA"]
                 or env.get("GITHUB_RUN_NUMBER") != "1"
                 or run != env["GITHUB_RUN_ID"] or attempt != env["GITHUB_RUN_ATTEMPT"] or attempt != "1"
-                or plan != "880a5435ebee1f07765dc2ccff446585996765646bd5cd0acdd6434e2360e772"):
+                or plan != "0a35dac57f7567dc0d60f040fa668fb5ed8bbf74733aae50b762655ef25e8f5c"):
             raise SystemExit("Mixed or stale preflight")
         print("Native jobs succeeded. Existing PR gates still apply.")
     name: Native observation / native-result

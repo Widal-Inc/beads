@@ -73,6 +73,9 @@ worker_etc() {
     # directories in a copy ($2) of /etc ($1). Nothing else in the copy
     # changes owner or mode, and the host's /etc stays as it is.
     cp --archive -- "$1" "$2"
+    # chown --no-dereference guards only the last path component, so refuse a
+    # copy whose ssl or ssl/certs is itself a symbolic link.
+    [[ ! -L "$2/ssl" && ! -L "$2/ssl/certs" ]] || return 1
     chown --no-dereference -- "$3" "$2" "$2/ssl" "$2/ssl/certs" "$2/ssl/certs/ca-certificates.crt"
 }
 
@@ -80,7 +83,7 @@ worker_etc() {
 [[ ${BASH_SOURCE[0]} == "$0" ]] || return 0
 
 case "${1:-}" in
-    http|backend|integration)
+    http|backend|integration|cmd-dolt)
         [[ "${RUNNER_ENVIRONMENT:-}" == github-hosted && "${RUNNER_OS:-}" == Linux &&
            "${RUNNER_ARCH:-}" == X64 && "${GITHUB_REPOSITORY_ID:-}" == 1478909940 &&
            "${GITHUB_EVENT_NAME:-}" == pull_request && "${GITHUB_JOB:-}" == fork-full ]]
@@ -112,7 +115,7 @@ case "${1:-}" in
         [[ $# -ge 13 && $EUID == 0 && ${SUDO_UID:-0} =~ ^[1-9][0-9]*$ && ${SUDO_GID:-} =~ ^[0-9]+$ ]]
         lane=$2 namespace=$3 pid=$4 uid=$5 gid=$6 groups=$7
         shift 7
-        [[ "$lane" == http || "$lane" == backend || "$lane" == integration ]]
+        [[ "$lane" == http || "$lane" == backend || "$lane" == integration || "$lane" == cmd-dolt ]]
         [[ "$uid" == "$SUDO_UID" && "$gid" == "$SUDO_GID" && "$groups" =~ ^([0-9]+(,[0-9]+)*)?$ ]]
         caller_identity "$pid" "$namespace" "$uid" "$gid" "$groups"
         validate_worker_environment "$@"

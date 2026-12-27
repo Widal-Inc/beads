@@ -16,7 +16,7 @@
 # hash(name) % total. Runs the matching subset using the pre-built test
 # binary at BEADS_TEST_SERVER_TEST_BINARY (or /tmp/dolt-conformance-test).
 #
-# This package hands 1126 top-level tests to a single job (be-extn): the
+# This package hands about 1500 top-level tests to a single job (be-extn): the
 # sibling embedded lane's test-embedded-storage shards 324 tests over 5 jobs.
 # Server mode is also slower per-test (real socket round-trips, per-test
 # CREATE/DROP DATABASE) than embedded. TestCloudAuthCLIRouting alone took 566s

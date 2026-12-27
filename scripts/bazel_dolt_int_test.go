@@ -80,8 +80,9 @@ echo "rc=$rc" >> "$GITHUB_OUTPUT"
 exit "$rc"`
 
 // bazelDoltIntJobs is the union's own --jobs: remote exec's 64 plus
-// //internal/testutil/fixtures:fixtures_dolt_test and
-// //internal/storage/schema:schema_dolt_test, the one-wave budget
+// //internal/testutil/fixtures:fixtures_dolt_test,
+// //internal/storage/schema:schema_dolt_test and
+// //internal/doltserver:doltserver_dolt_test, the one-wave budget
 // TestBazelDoltIntFitsTheJobsBudget holds the union to. It is the union's only
 // line that is not a member's (the closed #7542 pattern, as dolt-race's): the
 // members run their tiers alone, inside remote exec's 64, and --jobs is in no

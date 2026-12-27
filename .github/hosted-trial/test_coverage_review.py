@@ -196,8 +196,8 @@ class Review(unittest.TestCase):
         jobs, actions = self.run_review()
         self.assertEqual(jobs, 23)
         self.assertEqual(sum(k.startswith("test ") for j in self.control["jobs"].values()
-                             for k in j["expected"]), 742)
-        self.assertEqual(len(self.control["jobs"]["release-cross"]["expected"]), 1246)
+                             for k in j["expected"]), 748)
+        self.assertEqual(len(self.control["jobs"]["release-cross"]["expected"]), 1262)
         self.assertGreater(actions, 2200)
         print(f"{jobs} synthetic jobs, {actions} actions")
 

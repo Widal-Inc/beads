@@ -25,7 +25,7 @@ Dolt is the only storage backend. Embedded mode (the default) stores data at `.b
 `config.yaml` is searched in this order, with later files overriding earlier ones:
 
 1. `~/.beads/config.yaml` (legacy user-level, lowest priority)
-2. The native user file. In builds from `main` after 1.3.4 (not in 1.4.0) this is `$XDG_CONFIG_HOME/bd/config.yaml` on Linux and macOS when `XDG_CONFIG_HOME` is set, `%AppData%\bd\config.yaml` on Windows (with `XDG_CONFIG_HOME` unset on Linux or macOS this is the next entry). In 1.4.0 and earlier it is `$XDG_CONFIG_HOME/bd/config.yaml` on Linux when set, `~/Library/Application Support/bd/config.yaml` on macOS or `%AppData%\bd\config.yaml` on Windows.
+2. The native user file. In builds from `main` after 1.4.1 (not in 1.4.0 or 1.4.1) this is `$XDG_CONFIG_HOME/bd/config.yaml` on Linux and macOS when `XDG_CONFIG_HOME` is set, `%AppData%\bd\config.yaml` on Windows (with `XDG_CONFIG_HOME` unset on Linux or macOS this is the next entry). In 1.4.0 and 1.4.1 it is `$XDG_CONFIG_HOME/bd/config.yaml` on Linux when set, `~/Library/Application Support/bd/config.yaml` on macOS or `%AppData%\bd\config.yaml` on Windows.
 3. `~/.config/bd/config.yaml` (user-level; this exact path is checked even on platforms whose native user-config directory differs)
 4. `<repo>/.beads/config.yaml` (project-level, walked up from the current directory)
 5. `$BEADS_DIR/config.yaml` (highest priority, when `BEADS_DIR` points at a different workspace)
@@ -36,7 +36,7 @@ In builds from `main` after 1.3.4 (not in 1.4.0), on macOS, bd no longer reads `
 
 ### Missing `metadata.json`
 
-In 1.4.0 and earlier, a missing `.beads/metadata.json` can cause Beads to open an
+In 1.4.0 and 1.4.1, a missing `.beads/metadata.json` can cause Beads to open an
 empty database named `beads` even when the original database is still in
 `.beads/embeddeddolt/`. Stop writes, preserve the whole workspace and
 restore the file from a known-good copy of the same project. Verify the
@@ -160,7 +160,7 @@ Any key whose name contains `api_key`, `api-key`, `secret`, `token`, or `passwor
 | `backup.git-repo` | — | `BD_BACKUP_GIT_REPO` | (none) | Path to a local git repository (`~/` expands); when set, auto-backup syncs to a `backup/` directory inside it. A path without `.git` falls back to `.beads/backup/` with a warning |
 | `backup.size-cap-mb` | — | `BD_BACKUP_SIZE_CAP_MB` | `2048` | Pause auto-backup once the destination directory reaches this size; `0` disables the cap (see [below](#auto-backup)) |
 | `backup.size-warn-interval` | — | `BD_BACKUP_SIZE_WARN_INTERVAL` | `24h` | Minimum time between repeated "auto-backup paused" warnings |
-| `audit.enabled` | — | `BD_AUDIT_ENABLED` | `false` | Enable `.beads/interactions.jsonl` for `bd audit record` and `bd audit label`. While disabled, `bd init` does not create the file and both commands refuse to write. When enabled, `bd update` and `bd close` log best-effort `field_change` entries for status, assignee or priority changes. The old value is advisory under concurrency. In 1.4.0, `bd ready --claim` writes no `claimed` entry. `bd create` and `bd comment` also write nothing to this file. For replay, enable the journal with `bd config set events-journal true` and read it with `bd events tail`. Issue history is always available with `bd history <id> --events`. |
+| `audit.enabled` | — | `BD_AUDIT_ENABLED` | `false` | Enable `.beads/interactions.jsonl` for `bd audit record` and `bd audit label`. While disabled, `bd init` does not create the file and both commands refuse to write. When enabled, `bd update` and `bd close` log best-effort `field_change` entries for status, assignee or priority changes. The old value is advisory under concurrency. In 1.4.0 and 1.4.1, `bd ready --claim` writes no `claimed` entry. `bd create` and `bd comment` also write nothing to this file. For replay, enable the journal with `bd config set events-journal true` and read it with `bd events tail`. Issue history is always available with `bd history <id> --events`. |
 | `export.auto` | — | — | `false` | Refresh `.beads/issues.jsonl` after eligible mutating commands; not cross-machine sync (see [passive export timing](#passive-export-timing-and-coverage)) |
 | `export.path` | — | — | `issues.jsonl` | Output filename relative to `.beads/` |
 | `export.interval` | — | — | `60s` | Minimum time between auto-exports — a throttle, not a staleness deadline (see [passive export timing](#passive-export-timing-and-coverage)) |
@@ -270,7 +270,7 @@ commit stages at least one `.beads/` path, and never when
 beads paths does not refresh the export.
 
 Refresh the file with `bd export -o .beads/issues.jsonl` or use the
-path in `export.path`. `bd doctor --check=export` is unavailable in 1.4.0.
+path in `export.path`. `bd doctor --check=export` is unavailable in 1.4.0 and 1.4.1.
 
 Builds from `main` after 1.3.4, including this fork's, do implement it: run
 `bd doctor --check=export` to detect a stale file before you refresh it. It is
@@ -485,7 +485,7 @@ Counter mode behavior:
 - The counter is stored atomically in the database; concurrent creates within a single Dolt session are safe.
 - On first use (including switching an existing repository to counter mode), the counter seeds itself from the highest existing numeric ID for that prefix, so new IDs don't collide with old ones.
 - An explicit `--id` flag on `bd create` bypasses ID generation entirely; the counter is not incremented. Imports and wisps don't move the counter either.
-- In 1.4.0, if an explicit ID or import has already used the next number, `bd create` can fail with `issue already exists`.
+- In 1.4.0 and 1.4.1, if an explicit ID or import has already used the next number, `bd create` can fail with `issue already exists`.
 - Counter mode applies only to regular issues, not wisps.
 
 Tradeoff — hash vs. counter:
@@ -634,7 +634,7 @@ Selected commonly-used variables:
 | `BD_DB`, `BEADS_DB` | Database path (legacy `BEADS_DB` still honored) |
 | `BD_JSON` | Force JSON output |
 | `BD_ALLOW_MIGRATE` | `1` grants standing migration consent. Unset it before [upgrading](/getting-started/upgrading). |
-| `BD_ALLOW_REMOTE_MIGRATE` | `1` also grants migration consent in 1.4.0 and can bypass shared-server and remote checks. Keep it out of unattended jobs. |
+| `BD_ALLOW_REMOTE_MIGRATE` | `1` also grants migration consent in 1.4.0 and 1.4.1 and can bypass shared-server and remote checks. Keep it out of unattended jobs. |
 | `BD_DOLT_AUTO_COMMIT` | Override `dolt.auto-commit` (`on`/`off`) |
 | `BD_DOLT_AUTO_PUSH`, `BD_DOLT_AUTO_PUSH_INTERVAL`, `BD_DOLT_AUTO_PUSH_TIMEOUT` | Override auto-push settings |
 | `BD_BACKUP_ENABLED`, `BD_BACKUP_INTERVAL`, `BD_BACKUP_GIT_REPO` | Override backup settings |
@@ -709,6 +709,7 @@ If bd cannot tell whether a marker is present — a permission error on the mark
 - `bd config set` routes recognized secret keys to `config.yaml`. Database config is pushed to remotes, so never put credentials in custom settings.
 - Writing a secret to a git-tracked `config.yaml` is refused unless you pass `--force-git-tracked`; environment variables are the safer default.
 - Rotate any token previously stored in the database. Removing a row leaves earlier copies in history.
+- A project `.beads/.env` cannot set credentials or what they are sent to. Besides commands and credential targets, it ignores the credential helper protocol's own variables (any key starting `BEADS_CREDENTIAL_`) and any `BEADS_*` or `BD_*` key ending in `_SECRET` (except the documented `BD_LINEAR_OAUTH_CLIENT_SECRET`), with a warning for each.
 - `bd init` writes a `.beads/.gitignore` that keeps the database directories (`embeddeddolt/`, `dolt/`), runtime files, push state, and the federation credential key out of git.
 
 ## Example `.beads/config.yaml`

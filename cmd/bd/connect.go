@@ -8,9 +8,12 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/spf13/cobra"
 	bdhttp "github.com/steveyegge/beads/backend/http"
+	"github.com/steveyegge/beads/cmd/bd/doctor"
+	"github.com/steveyegge/beads/internal/config"
 	"github.com/steveyegge/beads/internal/configfile"
 	"github.com/steveyegge/beads/internal/httpclient"
 	"github.com/steveyegge/beads/internal/httpclient/wire"
@@ -330,7 +333,9 @@ Examples:
 			target.Protocol = string(protocol)
 		}
 
-		ctx := context.Background()
+		// The root context: Ctrl-C cancels the handshake and kills a
+		// credential helper it is running.
+		ctx := getRootContext()
 		var (
 			hs     httpclient.HandshakeResult
 			report = connectProtocolReport{protocol: protocol}
@@ -395,6 +400,18 @@ Examples:
 			return HandleError("server at %s owns project %q, not the pinned %q", redactedURL, snapshot.ProjectId, target.ExpectProjectID)
 		}
 
+		// Record the project's issue prefix in .beads/config.yaml, where
+		// tools that read a workspace's prefix from the file (gc's rig
+		// adoption) look for it (gascity#10101 bd3). A local prefix that
+		// disagrees with the server's is refused here, before anything below
+		// writes the workspace, rather than silently overwritten.
+		serverPrefix, prefixNote := connectServerPrefix(ctx, target, dialOpts, snapshot != nil)
+		localPrefix := strings.TrimSpace(config.GetStringFromDir(beadsDir, "issue-prefix"))
+		if serverPrefix != "" && localPrefix != "" && !connectPrefixesMatch(localPrefix, serverPrefix) {
+			return HandleError("%s sets issue-prefix %q, but project %q at %s uses %q; edit or remove issue-prefix there, then connect again",
+				filepath.Join(beadsDir, "config.yaml"), localPrefix, target.ExpectProjectID, redactedURL, serverPrefix)
+		}
+
 		if err := os.MkdirAll(beadsDir, 0o700); err != nil {
 			return HandleError("creating %s: %v", beadsDir, err)
 		}
@@ -410,6 +427,14 @@ Examples:
 		if err := ensureBeadsGitignore(beadsDir); err != nil {
 			return HandleError("ensuring %s/.gitignore: %v", beadsDir, err)
 		}
+		// Every later command takes the workspace gate at
+		// <project>/.beads.gate.lock, beside .beads and so out of reach of
+		// .beads/.gitignore (#6493). Ignore it in the project root the way
+		// bd init does. Non-fatal: a stray untracked lock is a nuisance, not
+		// a reason to fail the attach.
+		if err := ensureConnectProjectGitignore(beadsDir); err != nil {
+			fmt.Fprintf(os.Stderr, "Warning: failed to update project .gitignore: %v\n", err)
+		}
 		// bdhttp.Attach writes both of this backend's files: the gitignored
 		// identity sidecar (SaveTarget — which server, which project; see
 		// NewFromConfig/NewReadOnlyFromConfig in internal/httpclient/store.go,
@@ -424,12 +449,23 @@ Examples:
 		if err := bdhttp.Attach(beadsDir, target); err != nil {
 			return HandleError("%v", err)
 		}
+		switch {
+		case serverPrefix != "" && localPrefix == "":
+			if err := recordConnectPrefix(beadsDir, serverPrefix); err != nil {
+				fmt.Fprintf(os.Stderr, "Warning: could not record issue-prefix %q in %s: %v\n", serverPrefix, filepath.Join(beadsDir, "config.yaml"), err)
+			}
+		case prefixNote != "":
+			fmt.Fprintln(os.Stderr, prefixNote)
+		}
 
 		if jsonOutput {
 			out := map[string]any{
 				"url":        redactedURL,
 				"project_id": target.ExpectProjectID,
 				"ca_file":    caFile,
+			}
+			if serverPrefix != "" {
+				out["issue_prefix"] = serverPrefix
 			}
 			if snapshot != nil {
 				out["bd_version"] = snapshot.BdVersion
@@ -447,6 +483,9 @@ Examples:
 		report.print()
 		if snapshot != nil {
 			fmt.Printf("  project:        %s\n", target.ExpectProjectID)
+			if serverPrefix != "" {
+				fmt.Printf("  issue prefix:   %s\n", serverPrefix)
+			}
 			fmt.Printf("  bd serve:       %s (api %s, wire revision %d)\n", snapshot.BdVersion, snapshot.ApiVersion, snapshot.WireRevision)
 		}
 		if caFile != "" {
@@ -669,7 +708,7 @@ func reportConnectTarget(beadsDir string, protocolGiven bool) error {
 	if err != nil {
 		return HandleError("reading %s: %v", httpclient.TargetFileName, err)
 	}
-	report := discoverBDP(context.Background(), target, httpclient.DialOptions{
+	report := discoverBDP(getRootContext(), target, httpclient.DialOptions{
 		UserAgent: "bd/" + Version + " " + httpclient.WireUserAgentSuffix,
 	})
 	if jsonOutput {
@@ -692,4 +731,75 @@ func reportConnectTarget(beadsDir string, protocolGiven bool) error {
 		fmt.Printf("  ca_file:        %s\n", target.CAFile)
 	}
 	return nil
+}
+
+// connectServerPrefix reads the connected project's issue_prefix setting, the
+// same config.get every later command's prefix probe makes. It answers ""
+// with no note when the service offers no v0 operations, and ""
+// with a one-line note when the read fails or the server holds no prefix:
+// connect still succeeds, it just has nothing to record.
+func connectServerPrefix(ctx context.Context, target httpclient.Target, opts httpclient.DialOptions, offersV0 bool) (string, string) {
+	if !offersV0 {
+		return "", ""
+	}
+	const skipped = "Note: issue-prefix not recorded in .beads/config.yaml"
+	conn, err := httpclient.Dial(target, opts)
+	if err != nil {
+		return "", fmt.Sprintf("%s: %v", skipped, err)
+	}
+	prefix, err := httpclient.New(target, conn, nil).GetConfig(ctx, "issue_prefix")
+	if err != nil {
+		return "", fmt.Sprintf("%s: reading the project's issue_prefix: %v", skipped, err)
+	}
+	prefix = strings.TrimSpace(prefix)
+	if prefix == "" {
+		return "", skipped + ": the project has no issue_prefix"
+	}
+	return prefix, ""
+}
+
+// recordConnectPrefix writes issue-prefix into beadsDir's config.yaml,
+// creating the file from bd init's template when the workspace has none.
+// metadata.json, not config.yaml, selects the backend, so the new file does
+// not make the workspace a local store.
+func recordConnectPrefix(beadsDir, prefix string) error {
+	if err := createConfigYaml(beadsDir); err != nil {
+		return err
+	}
+	return config.SetYamlConfigInDir(beadsDir, "issue-prefix", prefix)
+}
+
+// connectPrefixesMatch reports whether a local issue-prefix and the server's
+// name the same prefix. bd mints ids as <prefix>-<hash> and accepts a prefix
+// written with or without its trailing hyphen ("bd" and "bd-" are one
+// prefix), so the comparison ignores one trailing "-" on either side.
+func connectPrefixesMatch(local, server string) bool {
+	return strings.TrimSuffix(local, "-") == strings.TrimSuffix(server, "-")
+}
+
+// ensureConnectProjectGitignore adds bd's project-root ignore patterns, the
+// workspace gate's *.gate.lock* among them, to the .gitignore of the
+// directory that holds beadsDir: that is where the workspace gate file lives
+// (internal/workspacegate: <dir>/.beads.gate.lock, beside .beads, never
+// inside it, so a rename of .beads cannot split the lock). It uses the same
+// helper and patterns as bd init and bd doctor --fix, so it also honors a
+// workspace that opted out of gitignore management.
+//
+// It writes only inside a git work tree, where an untracked lock file is what
+// a `git add .` picks up, and leaves an untracked home directory alone, as
+// bd init does (GH#4635). A stealth workspace (bd init --stealth) gets the
+// patterns in .git/info/exclude instead, so connect never touches a tracked
+// file there either.
+func ensureConnectProjectGitignore(beadsDir string) error {
+	root := filepath.Dir(beadsDir)
+	if initArtifactGitCommand(root, "rev-parse", "--is-inside-work-tree").Run() != nil {
+		return nil
+	}
+	if isUserHomeDir(root) && !isGitWorkTreeRoot(root) {
+		return nil
+	}
+	if isStealthRepo(root) {
+		return addProjectPatternsToGitExclude(root, doctor.ProjectGitignorePatterns, false)
+	}
+	return doctor.EnsureProjectGitignore(root)
 }

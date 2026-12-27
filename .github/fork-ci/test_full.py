@@ -233,7 +233,7 @@ class ForkCoverage(unittest.TestCase):
                 run.reset_mock()
                 execute.reset_mock()
                 full.qualify(cell)
-                if cell in ("http", "backend", "integration"):
+                if cell in ("http", "backend", "integration", "cmd-dolt"):
                     self.assertEqual(run.call_args_list, [mock.call("bazel", "shutdown"),
                         mock.call("bash", ".github/fork-ci/private-root.sh", cell)])
                     execute.assert_not_called()
@@ -346,7 +346,9 @@ class ForkCoverage(unittest.TestCase):
     def test_private_root_gives_the_worker_only_the_ca_bundle(self):
         # Without root a file can still go to another group of this user. Use
         # one, where there is one, to see which paths of the copy change.
-        group = next((gid for gid in os.getgroups() if gid != os.getgid()), os.getgid())
+        group = next((gid for gid in os.getgroups() if gid != os.getgid()), None)
+        if group is None:
+            self.skipTest("the user has only one group, so a group comparison would prove nothing")
         bundle = Path("ssl/certs/ca-certificates.crt")
         with tempfile.TemporaryDirectory() as tmp:
             etc, copy = Path(tmp) / "etc", Path(tmp) / "copy"
@@ -374,6 +376,13 @@ class ForkCoverage(unittest.TestCase):
             # Without the bundle the lane must stop here, not in one test later.
             (etc / bundle).unlink()
             self.assertNotEqual(worker_etc(Path(tmp) / "second").returncode, 0)
+            # A symbolic link where the copy needs a directory is refused,
+            # since chown --no-dereference guards only the last component.
+            (etc / bundle).write_text(str(bundle))
+            (etc / "ssl/certs/other.pem").unlink()
+            (etc / "ssl/certs").rename(etc / "ssl/real-certs")
+            (etc / "ssl/certs").symlink_to("real-certs")
+            self.assertNotEqual(worker_etc(Path(tmp) / "third").returncode, 0)
 
     def test_private_root_shell_validation(self):
         def control(code, *args, env=None):

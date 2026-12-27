@@ -108,7 +108,7 @@ measurements, including Cygwin in the ordinary PR workflow.
 The ten test jobs compare configured rules and shard counts from cquery with
 the reviewed plan. All four embedded jobs check the full union. Integration
 excludes the 16-shard bd_test only because cmd-dolt is mandatory. The plan
-covers 741 fresh executions. Require a matching invocation, completed target,
+covers 747 fresh executions. Require a matching invocation, completed target,
 configuration, uncached local action, passing summary and matching XML per
 shard. The five Dolt tiers also run strict skip census checks, including both
 proxied targets. The manifest checks retain both halves of the command suite.

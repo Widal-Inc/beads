@@ -8,13 +8,13 @@ import re
 ROOT = Path(__file__).resolve().parents[2]
 REPO = "Widal-Inc/beads"
 REPO_ID = 1478909940
-PLAN = "880a5435ebee1f07765dc2ccff446585996765646bd5cd0acdd6434e2360e772"
-TRIAL = "0319c5b6c0452091bbf16df393b70ad2715bbacc24c06eda344380ce28103773"
+PLAN = "0a35dac57f7567dc0d60f040fa668fb5ed8bbf74733aae50b762655ef25e8f5c"
+TRIAL = "979154664e72d4d00b926f5f201683ec04a5d1010ed38c27332573ab4fa352a8"
 PR = "25f2d9360262ce21eecab393779dd1f0fe3cbb38eb648eab242d334e12b44845"
 # Pins in the protected verifier, independent of the PR and collector inputs.
 SOURCES = {
     ".github/hosted-trial/workflow.yml": TRIAL,
-    ".github/hosted-trial/identity.py": "991f2ec32249806ccbf8e8381674daf140319bb4b0d4fa20aeeaa65c88507edf",
+    ".github/hosted-trial/identity.py": "f795af1087f13cca86ddde169799ddfbc4e36ef431f258c75abb4e3e8fe06996",
     ".github/hosted-trial/run.py": "68adbf0574ab39b910aa9277ba48dc0e4eb7ddb0a56f0ef7a3587ec6815dc8af",
     ".github/hosted-trial/verify.py": "6a894c57d9b7d29f172d69a56889abc3d3e6db067ebda999515a9a272207756b",
     ".github/hosted-trial/setup.sh": "cd0d089cbb7ea68e6821d424c6dcd0767b100df62f4b95946076128008917905",
@@ -95,7 +95,7 @@ def inventory(core):
         if job == "test":
             # All literal go_library and go_binary targets in the reviewed tree.
             require(set(core) == {"go", "other"} and sha(canonical(core["go"])) ==
-                    "1e4dd956a176a662e2da3eb45b49383a32a37c18030f6f5e3350599f73ddc4e2",
+                    "91595152c125d933e69ffc8bb65fda4e245e17d9fe92c0b83a8f98286eefc936",
                     "core Go target drift")
             core = core["go"] + core["other"]
             require(len(core) == len(set(core)) and
@@ -118,7 +118,7 @@ def inventory(core):
                     *["build pure " + t for t in ("//cmd/bd:bd", BD, *START)],
                     *["startup pure " + t for t in START], "test pure " + BD + " 1"]
     build = read(ROOT / "tools/bazel/BUILD.bazel",
-                 "7f14bc139fdbeeb6d36acbcb2201ff44ca5636db840ef375c87c85848eab4f03", 131072)
+                 "f5d13767d872b3d815084657b92623ec46f4d601c68606548b19c5918e0a418c", 131072)
     block = build.split("# --- begin release_cross ")[1].split("# --- end release_cross")[0]
     targets = [("//tools/bazel" + t if t.startswith(":") else t)
                for t in re.findall(r'^        "([^"]+)",$', block, re.M)]
@@ -175,11 +175,24 @@ def validate_runs(runs, subject):
 
 # SHA256 of sorted top-level names per shard, in shard order. Regenerate
 # independently with the four list-only selectors and managed_local_shards.txt.
+# A pin can also be rebuilt from the source tree alone, with no list-only
+# output of a run. From the root of a clean checkout:
+#   python3 -B - <<'EOF'
+#   import sys
+#   sys.path.insert(0, '.github/hosted-trial')
+#   import coverage_review as r
+#   from test_coverage_review import shard_cases
+#   for label, shards in shard_cases(synthetic=False).items():
+#       now = r.sha(r.canonical(shards))
+#       print('same' if now == r.MANIFESTS.get(label) else 'CHANGED', label, now)
+#   EOF
+# A line that prints CHANGED gives the value to pin. Every new, renamed or
+# moved top-level test in these targets changes one.
 MANIFESTS = {
-    "//cmd/bd:bd_embedded_test": "48143f4691d0fe7fb8557aa57ebee88854fc5fa06a2c9f254b96d0d4472fda62",
-    "//cmd/bd:bd_embedded_part2_test": "e3969a4c46c87c07d9b1f03da39964a8b00ca22a62c0588c9f6784c49b3861bf",
+    "//cmd/bd:bd_embedded_test": "04ee47bd7fe9e29e6bbf8909905c1632e039124e4c6f0147c7eed7bc5181d34f",
+    "//cmd/bd:bd_embedded_part2_test": "d47db0911892a02bdc9832f65ca746bacb17634467b617af38ec65db3f0da214",
     "//internal/storage/embeddeddolt:embeddeddolt_embedded_test":
-        "6d47fe35e8d46395cfd5ffce2f80928c50df4e20d1aec6763282c20d34898065",
+        "12693d8b0c62c17a4c21afc1e58da2c9b725c40a70c62888205fdbac02c36f27",
     "//cmd/bd:bd_proxied_test": "d833e6071f93a2fa1857d2eca0105f1a63cc86120948466036c9055857a89610",
     "//internal/storage/dolt:dolt_server_full_test":
         "522c7575d784a8805fa0844f33df57301b330e64840d677523677f1e850f8bd8",
