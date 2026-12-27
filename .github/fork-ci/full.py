@@ -19,7 +19,7 @@ from ownership import root_identity
 
 CELLS = (*EMBEDDED, "integration", "proxied", "server-storage", "cmd-dolt", "doltserver")
 REPO_ID = 1478909940
-PRIVATE_ROOT_CELLS = ("http", "backend", "integration")
+PRIVATE_ROOT_CELLS = ("http", "backend", "integration", "cmd-dolt")
 CA_LABEL = "//internal/httpclient:httpclient_served_test"
 CA_CASE = "TestCAFileHygieneRefusesGroupWritableFile"
 CA_SKIP = f"{CA_LABEL} {CA_CASE} other"
