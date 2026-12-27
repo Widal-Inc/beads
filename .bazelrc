@@ -362,8 +362,9 @@ test:dolt-int --remote_download_regex=.*/test\.(log|xml)$
 test:dolt-int --norun_validations
 test:dolt-int --experimental_remote_cache_eviction_retries=0
 # The union's own one-wave budget (TestBazelDoltIntFitsTheJobsBudget): remote
-# exec's --jobs=64 plus //internal/testutil/fixtures:fixtures_dolt_test and
-# //internal/storage/schema:schema_dolt_test, so
+# exec's --jobs=64 plus //internal/testutil/fixtures:fixtures_dolt_test,
+# //internal/storage/schema:schema_dolt_test and
+# //internal/doltserver:doltserver_dolt_test, so
 # every union test action still starts in the first wave. Not a member's line
 # (bazelDoltIntNonMemberLines in scripts/bazel_dolt_int_test.go): the members
 # run their tiers alone, inside remote exec's 64. --jobs is in no action key,
