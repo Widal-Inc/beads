@@ -368,7 +368,7 @@ test:dolt-int --experimental_remote_cache_eviction_retries=0
 # (bazelDoltIntNonMemberLines in scripts/bazel_dolt_int_test.go): the members
 # run their tiers alone, inside remote exec's 64. --jobs is in no action key,
 # so the member targets' test actions are unchanged.
-test:dolt-int --jobs=66
+test:dolt-int --jobs=67
 
 # Integration lane: the `go test` main.yml's former "Main Linux integration"
 # jobs ran on push (this lane replaced them, and nightly.yml's retired Full

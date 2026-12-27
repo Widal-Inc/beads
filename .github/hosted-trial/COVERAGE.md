@@ -118,7 +118,7 @@ following outside PR control.
 
 ## Coverage and remaining gaps
 
-The verifier checks all ten planned partitions (734 test actions).
+The verifier checks all ten planned partitions (741 test actions).
 Embedded combines cmd, store, HTTP and backend. Integration excludes bd_test
 only with cmd-dolt present. Proxied includes all three managed-local shards.
 Doltserver plus proxied and server-storage plus cmd-dolt cover the two

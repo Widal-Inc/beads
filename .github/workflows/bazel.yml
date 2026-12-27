@@ -3140,8 +3140,8 @@ jobs:
   # every other mode (there a single client does both tiers' work without
   # in-flight deduplication, so a union would cost the sum of the two tiers
   # rather than the max). One client waits on rbe-west for both tiers' shards
-  # at once (20 + 46 = 66 test actions, exactly the union's own `test:dolt-int
-  # --jobs=66`; the remote-exec config's 64 jobs are one short), so the job
+  # at once (21 + 46 = 67 test actions, exactly the union's own `test:dolt-int
+  # --jobs=67`; the remote-exec config's 64 jobs are one short), so the job
   # ends with the slower tier and the other tier's runner
   # is saved. cmd-dolt's Go-level -test.timeout=19m arg and its
   # BEADS_TEST_REQUIRE_EXCLUDE_PERMISSION env moved from --config=doltserver-cmd
@@ -3260,8 +3260,8 @@ jobs:
             exit 1
           fi
 
-      # Both tiers' shards at once: 20 server-storage + 46 cmd-dolt test
-      # actions, exactly the union's own `test:dolt-int --jobs=66` (the
+      # Both tiers' shards at once: 21 server-storage + 46 cmd-dolt test
+      # actions, exactly the union's own `test:dolt-int --jobs=67` (the
       # remote-exec config's 64 jobs are one short). No --config=sole-run:
       # its one line (no retry on a remote cache eviction) is already in the
       # union. The step timeout is >= the union's eternal-size test_timeout
@@ -3313,6 +3313,7 @@ jobs:
         run: >-
           python3 tools/bazel/check_testcases.py
           --bep "$RUNNER_TEMP/bazel-bep.json"
+          --label //internal/doltserver:doltserver_dolt_test
           --label //internal/storage/dolt:dolt_server_full_test
           --label //internal/storage/dolt:dolt_server_conformance_test
           --label //internal/storage/schema:schema_dolt_test
@@ -3428,7 +3429,7 @@ jobs:
           python3 tools/bazel/classify_tier_results.py
           --bep "$RUNNER_TEMP/bazel-bep.json"
           --rc "$TEST_RC"
-          --tier server-storage=//internal/storage/dolt:dolt_server_full_test,//internal/storage/dolt:dolt_server_conformance_test,//internal/storage/schema:schema_dolt_test,//internal/storage/versioncontrolops:versioncontrolops_dolt_test,//internal/testutil/fixtures:fixtures_dolt_test
+          --tier server-storage=//internal/doltserver:doltserver_dolt_test,//internal/storage/dolt:dolt_server_full_test,//internal/storage/dolt:dolt_server_conformance_test,//internal/storage/schema:schema_dolt_test,//internal/storage/versioncontrolops:versioncontrolops_dolt_test,//internal/testutil/fixtures:fixtures_dolt_test
           --tier cmd-dolt=//cmd/bd:bd_dolt_server_test,//tests/regression:regression_test
           --gate-tier server-storage
           --check "server-storage=$CHECK_SS_OUTCOME"

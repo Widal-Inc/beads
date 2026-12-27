@@ -899,8 +899,9 @@ cutover (17 server-storage + 46 cmd-dolt; 64 since
 `//internal/storage/versioncontrolops:versioncontrolops_dolt_test` joined
 server-storage, which left the union no room under `--jobs=64`; 65 since
 `//internal/testutil/fixtures:fixtures_dolt_test` joined it; 66 since
-`//internal/storage/schema:schema_dolt_test` joined it, which is why the
-union carries its own `--jobs=66`) are
+`//internal/storage/schema:schema_dolt_test` joined it; 67 since
+`//internal/doltserver:doltserver_dolt_test` joined it, which is why the
+union carries its own `--jobs=67`) are
 unchanged under the union, so the remote
 action digest -- what RBE's cache keys on -- is unaffected and cached results
 should carry over (confirmed in practice by the first merge group's
@@ -1817,6 +1818,10 @@ take about a minute per 1000 issues against a server (measured with the
 pinned dolt on a busy host), over 40 minutes for the three.
 It is like the dolt-server lane's targets, but that lane's union with the
 proxied tier (`dolt-race`) already fills its `--jobs`.
+It runs `//internal/doltserver:doltserver_dolt_test` as well: the
+integration-tagged lifecycle tests of `doltserver_test`, among them the tests
+of the SQL file confinement of every Dolt server that bd starts, against the
+pinned dolt. Every other lane skips them or does not build them.
 
 - `.github/scripts/server-storage-test-shard.sh` discovers top-level
   `Test*` functions from `internal/storage/dolt/*_test.go` (excluding
