@@ -70,7 +70,7 @@ validate_worker_environment() {
 [[ ${BASH_SOURCE[0]} == "$0" ]] || return 0
 
 case "${1:-}" in
-    http|integration)
+    http|backend|integration)
         [[ "${RUNNER_ENVIRONMENT:-}" == github-hosted && "${RUNNER_OS:-}" == Linux &&
            "${RUNNER_ARCH:-}" == X64 && "${GITHUB_REPOSITORY_ID:-}" == 1478909940 &&
            "${GITHUB_EVENT_NAME:-}" == pull_request && "${GITHUB_JOB:-}" == fork-full ]]
@@ -102,7 +102,7 @@ case "${1:-}" in
         [[ $# -ge 13 && $EUID == 0 && ${SUDO_UID:-0} =~ ^[1-9][0-9]*$ && ${SUDO_GID:-} =~ ^[0-9]+$ ]]
         lane=$2 namespace=$3 pid=$4 uid=$5 gid=$6 groups=$7
         shift 7
-        [[ "$lane" == http || "$lane" == integration ]]
+        [[ "$lane" == http || "$lane" == backend || "$lane" == integration ]]
         [[ "$uid" == "$SUDO_UID" && "$gid" == "$SUDO_GID" && "$groups" =~ ^([0-9]+(,[0-9]+)*)?$ ]]
         caller_identity "$pid" "$namespace" "$uid" "$gid" "$groups"
         validate_worker_environment "$@"

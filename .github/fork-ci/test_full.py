@@ -233,7 +233,7 @@ class ForkCoverage(unittest.TestCase):
                 run.reset_mock()
                 execute.reset_mock()
                 full.qualify(cell)
-                if cell in ("http", "integration"):
+                if cell in ("http", "backend", "integration"):
                     self.assertEqual(run.call_args_list, [mock.call("bazel", "shutdown"),
                         mock.call("bash", ".github/fork-ci/private-root.sh", cell)])
                     execute.assert_not_called()
