@@ -66,6 +66,16 @@ validate_worker_environment() {
     done
 }
 
+worker_etc() {
+    # bd trusts a CA file only when it and every directory above it belong to
+    # root or to the user, and in the single-UID user namespace root's files
+    # have no real owner. Give the worker ($3) the system's CA bundle and its
+    # directories in a copy ($2) of /etc ($1). Nothing else in the copy
+    # changes owner or mode, and the host's /etc stays as it is.
+    cp --archive -- "$1" "$2"
+    chown --no-dereference -- "$3" "$2" "$2/ssl" "$2/ssl/certs" "$2/ssl/certs/ca-certificates.crt"
+}
+
 # Offline controls can exercise the validation helpers without sudo.
 [[ ${BASH_SOURCE[0]} == "$0" ]] || return 0
 
@@ -133,6 +143,8 @@ case "${1:-}" in
             # Preserve top-level symlinks as symlinks (Ubuntu merged /usr).
             if [[ -L "$source" ]]; then
                 ln -s -- "$(readlink "$source")" "$target"
+            elif [[ "$source" == /etc ]]; then
+                worker_etc "$source" "$target" "$uid:$gid"
             elif [[ -d "$source" ]]; then
                 mkdir -- "$target"
                 mount --rbind "$source" "$target"
@@ -144,7 +156,8 @@ case "${1:-}" in
                 exit 1
             fi
         done
-        # Only the new tmpfs root itself changes owner. All child mounts keep
+        # Only the new tmpfs root itself changes owner, and in its copy of /etc
+        # the CA bundle with its directories (worker_etc). All child mounts keep
         # their actual inode ownership. Detach the old namespace root so the
         # executable paths used by AppArmor and Bazel stay canonical.
         mount --make-private "$root"

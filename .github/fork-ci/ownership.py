@@ -9,11 +9,19 @@ import tempfile
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "hosted-trial"))
 from identity import require
 
+SYSTEM_CA = Path("/etc/ssl/certs/ca-certificates.crt")
+
 
 def owned_directory(path, uid):
     info = path.lstat()
     require(stat.S_ISDIR(info.st_mode) and info.st_uid == uid and
             not info.st_mode & 0o022, f"untrusted fixture ancestor: {path}")
+
+
+def owned_file(path, uid):
+    info = path.lstat()
+    require(stat.S_ISREG(info.st_mode) and info.st_uid == uid and
+            not info.st_mode & 0o022, f"untrusted CA file: {path}")
 
 
 def worker_identity(uid, gid, groups=None):
@@ -51,9 +59,14 @@ def sandbox_identity(uid, gid):
         info = ca.stat()
         require(info.st_uid == uid and stat.S_IMODE(info.st_mode) == 0o600,
                 "unexpected real CA fixture ownership or mode")
+    owned_file(SYSTEM_CA, uid)
+    for directory in SYSTEM_CA.parents:
+        owned_directory(directory, uid)
+    require(Path("/etc/passwd").stat().st_uid != uid, "more of /etc than the CA bundle changed owner")
     print(f"Sandbox ownership verified: uid={uid}, uid_map={' '.join(mapping)}, "
           f"gid_map={' '.join(group_mapping)}, "
-          f"root={Path('/').stat().st_uid}, tmp={Path('/tmp').stat().st_uid}", flush=True)
+          f"root={Path('/').stat().st_uid}, tmp={Path('/tmp').stat().st_uid}, "
+          f"system_ca={SYSTEM_CA.stat().st_uid}", flush=True)
 
 
 def enter_worker(cell, uid, gid, groups, values):

@@ -286,6 +286,15 @@ class ForkCoverage(unittest.TestCase):
             link.symlink_to(directory)
             with self.assertRaisesRegex(ValueError, "untrusted fixture ancestor"):
                 ownership.owned_directory(link, uid)
+            ca = directory / "ca.pem"
+            ca.touch(mode=0o600)
+            ownership.owned_file(ca, uid)
+            for path, owner in ((ca, uid + 1), (directory, uid), (link, uid)):
+                with self.assertRaisesRegex(ValueError, "untrusted CA file"):
+                    ownership.owned_file(path, owner)
+            ca.chmod(0o620)
+            with self.assertRaisesRegex(ValueError, "untrusted CA file"):
+                ownership.owned_file(ca, uid)
         with self.assertRaisesRegex(ValueError, "non-root"):
             ownership.root_identity(0, 0)
         # The shell must refuse a non-hosted invocation before sudo or mkdir.
@@ -333,6 +342,38 @@ class ForkCoverage(unittest.TestCase):
             execute.assert_called_once_with("python3",
                 ["python3", "-B", ".github/fork-ci/full.py", "execute-private-root", "http", "1001", "1002", "27,1002"],
                 {"PATH": "/pinned/bin:/usr/bin", "GITHUB_WORKSPACE": "/worker"})
+
+    def test_private_root_gives_the_worker_only_the_ca_bundle(self):
+        # Without root a file can still go to another group of this user. Use
+        # one, where there is one, to see which paths of the copy change.
+        group = next((gid for gid in os.getgroups() if gid != os.getgid()), os.getgid())
+        bundle = Path("ssl/certs/ca-certificates.crt")
+        with tempfile.TemporaryDirectory() as tmp:
+            etc, copy = Path(tmp) / "etc", Path(tmp) / "copy"
+            (etc / "ssl/certs").mkdir(parents=True)
+            (etc / "ssl/private").mkdir(mode=0o710)
+            for name in (bundle, "ssl/certs/other.pem", "passwd"):
+                (etc / name).write_text(str(name))
+            (etc / "ssl/openssl.cnf").symlink_to("../passwd")
+
+            def worker_etc(target):
+                return subprocess.run(
+                    ["bash", "-c", 'source .github/fork-ci/private-root.sh; worker_etc "$@"', "control",
+                     str(etc), str(target), f"{os.getuid()}:{group}"], capture_output=True, text=True)
+
+            before = {path.relative_to(etc): path.lstat() for path in (etc, *etc.rglob("*"))}
+            result = worker_etc(copy)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            after = {path.relative_to(copy): path.lstat() for path in (copy, *copy.rglob("*"))}
+            self.assertEqual(after.keys(), before.keys())
+            for name, info in before.items():
+                changed = name in (bundle, *bundle.parents)
+                self.assertEqual(after[name].st_gid, group if changed else info.st_gid, name)
+                self.assertEqual(after[name].st_mode, info.st_mode, name)
+                self.assertEqual((etc / name).lstat().st_ctime_ns, info.st_ctime_ns, name)
+            # Without the bundle the lane must stop here, not in one test later.
+            (etc / bundle).unlink()
+            self.assertNotEqual(worker_etc(Path(tmp) / "second").returncode, 0)
 
     def test_private_root_shell_validation(self):
         def control(code, *args, env=None):
