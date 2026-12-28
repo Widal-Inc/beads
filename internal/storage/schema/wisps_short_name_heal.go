@@ -49,7 +49,10 @@ func healWispsShortName(ctx context.Context, db DBConn) (bool, error) {
 	if err := db.QueryRowContext(ctx,
 		"SELECT COUNT(*) FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'wisps' AND COLUMN_NAME = 'metadata_root_bead_id'",
 	).Scan(&hasColumn); err != nil {
-		return false, fmt.Errorf("checking wisps for the computed root metadata column: %w", err)
+		// A probe must never stop a migration: an unreadable catalog is not
+		// this fault.
+		debug.Logf("schema: reading the wisps computed column failed, skipping the short-name heal: %v\n", err)
+		return false, nil
 	}
 	if hasColumn == 0 {
 		// No computed column: the fault cannot be in the table. A pending root
@@ -90,6 +93,9 @@ func healWispsShortName(ctx context.Context, db DBConn) (bool, error) {
 // dropRootMetadataColumn drops the index and the computed column of a tier,
 // in one statement when both exist (as root_metadata_issues.down.sql does) and
 // one by one when a killed run left only one of them.
+//
+// table and index are concatenated into SQL, so they are only ever the
+// constants of the caller (wisps and its own index), never user input.
 func dropRootMetadataColumn(ctx context.Context, db DBConn, table, index string) error {
 	var hasIndex, hasColumn int
 	if err := db.QueryRowContext(ctx,
@@ -124,6 +130,18 @@ func dropRootMetadataColumn(ctx context.Context, db DBConn, table, index string)
 // the refreshed line moved is healed when somebody runs it. db must be one
 // session held for the whole call, as for MigrateUp. It reports whether the
 // computed column was made anew.
-func HealWispsShortName(ctx context.Context, db DBConn) (bool, error) {
+//
+// It runs under suspendTransactionCommit, as the in-pass heal does: with
+// @@dolt_transaction_commit on, the heal's UPDATE and ALTER would otherwise
+// make a Dolt commit that sweeps uncommitted work in non-ignored tables into
+// history. A session already at 0 is left alone.
+func HealWispsShortName(ctx context.Context, db DBConn) (healed bool, err error) {
+	restore, err := suspendTransactionCommit(ctx, db)
+	if err != nil {
+		return false, err
+	}
+	defer func() {
+		err = joinRestoreError(err, restore())
+	}()
 	return healWispsShortName(ctx, db)
 }

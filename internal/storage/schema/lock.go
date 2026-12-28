@@ -367,7 +367,7 @@ func MigrateUpWithLock(ctx context.Context, conn *sql.Conn, databaseName string,
 		applied, err = migrate(ctx, conn)
 	}
 	if err == nil && o.healWisps {
-		healed, healErr := healWispsShortName(ctx, conn)
+		healed, healErr := HealWispsShortName(ctx, conn)
 		if healErr != nil {
 			return applied, healErr
 		}

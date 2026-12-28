@@ -21,8 +21,9 @@ import (
 
 const shortNameUpdate = "UPDATE wisps w SET w.is_blocked = w.is_blocked WHERE w.id = 'moved-wisp'"
 
-// movedStore is a store made as v1.3.4-widal.3 makes it: main 66 and ignored 26,
-// with the computed root metadata column on both tables, one wisp in it.
+// newForkStore is a store as the previous release line of this fork leaves it:
+// main 66 and ignored 26, with the computed root metadata column on both
+// tables, one wisp in it.
 func newForkStore(t *testing.T, ctx context.Context) *planTestDB {
 	t.Helper()
 	d := newPlanTestDB(t, ctx)
@@ -148,7 +149,7 @@ func healTestContext(t *testing.T) context.Context {
 	return ctx
 }
 
-// A store made as v1.3.4-widal.3 and moved by this bd takes the short-name
+// A store as the previous release line of this fork leaves it, moved by this bd, takes the short-name
 // update, has the definition a new store has, and a second run changes nothing.
 func TestServerMovedStoreTakesShortNameUpdate(t *testing.T) {
 	skipIfNoDolt(t)
@@ -205,6 +206,45 @@ func TestServerExplicitMigrateHealsAnAlreadyMovedStore(t *testing.T) {
 	n, err = schema.MigrateUpWithLock(ctx, d.conn, d.name, schema.WithWispsShortNameHeal())
 	if err != nil || n != 0 {
 		t.Fatalf("second explicit migrate = %d, %v", n, err)
+	}
+}
+
+// The explicit heal (the step that `bd migrate schema` adds after the numbered
+// steps) makes no Dolt commit of its own, even with automatic
+// transaction commits on and uncommitted work in a table that Dolt tracks: it
+// runs with the setting suspended, as the numbered steps do.
+func TestServerExplicitHealMakesNoDoltCommit(t *testing.T) {
+	skipIfNoDolt(t)
+	ctx := healTestContext(t)
+	d := newForkStore(t, ctx)
+	d.moveWithoutHeal()
+	d.requireFault()
+	d.exec("SET @@SESSION.dolt_transaction_commit = 0")
+	d.exec("INSERT INTO config (`key`, value) VALUES ('test.heal-dirty', 'uncommitted')")
+	d.exec("SET @@SESSION.dolt_transaction_commit = 1")
+	commits := func() int {
+		var n int
+		if err := d.conn.QueryRowContext(ctx, "SELECT COUNT(*) FROM dolt_log").Scan(&n); err != nil {
+			t.Fatalf("count commits: %v", err)
+		}
+		return n
+	}
+	before := commits()
+
+	if healed, err := schema.HealWispsShortName(ctx, d.conn); err != nil || !healed {
+		t.Fatalf("explicit heal = %v, %v", healed, err)
+	}
+	d.requireShortNameWorks()
+	if after := commits(); after != before {
+		t.Fatalf("the heal made %d Dolt commit(s) with dolt_transaction_commit on", after-before)
+	}
+	var dirty int
+	if err := d.conn.QueryRowContext(ctx, "SELECT COUNT(*) FROM dolt_status WHERE table_name = 'config' AND NOT staged").Scan(&dirty); err != nil || dirty == 0 {
+		t.Fatalf("uncommitted work in config after the heal: %d, %v; it must stay uncommitted", dirty, err)
+	}
+	var enabled int
+	if err := d.conn.QueryRowContext(ctx, "SELECT @@SESSION.dolt_transaction_commit").Scan(&enabled); err != nil || enabled != 1 {
+		t.Fatalf("the session setting after the heal = %d, %v; it must be restored", enabled, err)
 	}
 }
 
