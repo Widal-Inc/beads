@@ -525,3 +525,53 @@ func TestEmbeddedRootMetadataRebuiltWispShapes(t *testing.T) {
 		})
 	}
 }
+
+// Dolt before 2.8.6 loses a table with a computed column, once a UNIQUE index
+// is added to it, under a short name: wisps is then "not found" for upstream's
+// `UPDATE wisps w SET ...`. A store that already has our computed column when
+// the numbered steps add uk_wisps_arrival_seq is such a table. The embedded
+// engine takes the same explicit heal as a server does. It skips where the
+// engine in use does not have the fault.
+func TestEmbeddedHealWispsShortName(t *testing.T) {
+	requireEmbedded(t)
+	ctx := t.Context()
+	dir := seedMainSchemaAt(t, ctx, 66)
+	db, cleanup := openPinnedConn(t, ctx, dir)
+	defer cleanup()
+	if _, err := schema.MigrateIgnoredUpTo(ctx, db, 26); err != nil {
+		t.Fatal(err)
+	}
+	for _, tier := range []struct{ table, marker, hash string }{
+		{"issues", "metadata", issueops.RootMetadataIssuesMigrationHash},
+		{"wisps", "local_metadata", issueops.RootMetadataWispsMigrationHash},
+	} {
+		body, err := schema.RootMetadataMigrationSQL(tier.table)
+		if err != nil {
+			t.Fatal(err)
+		}
+		mustExecOn(t, ctx, db, body)
+		mustExecOn(t, ctx, db, "REPLACE INTO "+tier.marker+" (`key`,value) VALUES (?, '1')", "schema.root_metadata."+tier.table+"."+tier.hash)
+	}
+	commitFixture(t, ctx, db, "fork at main 66 and ignored 26")
+	if _, err := schema.MigrateUpTo(ctx, db, schema.LatestVersion()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := schema.MigrateIgnoredUpTo(ctx, db, schema.LatestIgnoredVersion()); err != nil {
+		t.Fatal(err)
+	}
+	const shortName = "UPDATE wisps w SET w.is_blocked = w.is_blocked WHERE 1 = 0"
+	if _, err := db.ExecContext(ctx, shortName); err == nil {
+		t.Skip("this engine keeps wisps under a short name after the unique index; the fault is not here")
+	}
+	healed, err := schema.HealWispsShortName(ctx, db)
+	if err != nil || !healed {
+		t.Fatalf("heal = %v, %v", healed, err)
+	}
+	mustExecOn(t, ctx, db, shortName)
+	if ok, err := issueops.RootMetadataIndexPresent(ctx, db, "wisps"); err != nil || !ok {
+		t.Fatalf("RootMetadataIndexPresent(wisps) = %v, %v", ok, err)
+	}
+	if healed, err := schema.HealWispsShortName(ctx, db); err != nil || healed {
+		t.Fatalf("second heal = %v, %v", healed, err)
+	}
+}

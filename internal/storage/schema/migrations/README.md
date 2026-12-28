@@ -248,3 +248,41 @@ only. Change one in a separate, reviewed change that says so.
   version is refused until the operator consents to the index migration. This
   needs a release note when the fork cuts a release, and the note should name
   the consent step.
+
+## The root-metadata column and Dolt before 2.8.6
+
+Dolt before 2.8.6 has a fault: when a table that has a computed column gets a
+UNIQUE index (or a column's type changes), it no longer finds that table in an
+`UPDATE` that gives it a short name (`UPDATE wisps w SET w.is_blocked = ...`),
+not even as a joined table. The error is 1146, `table not found: wisps`. The
+fault is written into the table and stays: dropping the index does not undo it,
+and a newer Dolt does not heal a table that an older one damaged. A plain
+index, a new column, a dropped or renamed column do no harm.
+
+Our computed column `metadata_root_bead_id` is such a column, and main 0073 and
+ignored 0029 add a UNIQUE index to `wisps` (`uk_wisps_arrival_seq`). A store that
+already had our column when those steps ran is damaged. bd itself writes the
+full table name in these statements, so bd works; a program that links
+upstream's beads library (gc does) writes the short form and cannot write to
+such a store. A store that this bd makes from scratch runs the numbered steps
+first and our column last, so only a moved store is hit.
+
+Decided:
+
+- **`wisps` is made anew after the numbered steps** (`wisps_short_name_heal.go`).
+  In every pass that migrates, and in an explicit `bd migrate schema` even when
+  no numbered step is pending, bd asks whether `wisps` is still found under a
+  short name, with an `UPDATE` that matches no row. On error 1146 it drops the
+  index and the column and runs the root-metadata step again, which puts the
+  column last, where a new store has it. `wisps` is a table Dolt ignores, so
+  nothing is committed and nothing travels to another clone. A table that is
+  right costs one read of the catalog and one `UPDATE` that matches no row and
+  is never written. A run killed between the drops and the rebuild finishes
+  with the next one: a missing column or index is a pending root-metadata step,
+  and the same pass probes again afterwards. An ordinary open of a store that
+  needs no migration issues no new statement.
+- **`issues` is left alone.** The numbered steps after main 66 only add columns
+  to it. Making its column anew would be a durable change that travels to other
+  clones. `TestIssuesGetsNoUniqueIndexOrTypeChangeAfterMain66` fails as soon as
+  a numbered step after main 66 puts a UNIQUE index on `issues` or changes the
+  type of one of its columns, so the next refresh from upstream notices.

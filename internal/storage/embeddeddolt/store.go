@@ -679,7 +679,17 @@ func (s *EmbeddedDoltStore) ApplySchemaMigrations(ctx context.Context) (int, err
 		defer conn.Close()
 		var migrateErr error
 		applied, migrateErr = schema.MigrateUp(ctx, conn)
-		return true, migrateErr
+		if migrateErr != nil {
+			return true, migrateErr
+		}
+		// An explicit migrate also looks at the computed column of wisps,
+		// which a store moved by an earlier release of the refreshed line may
+		// need made anew even with no numbered step pending.
+		healed, healErr := schema.HealWispsShortName(ctx, conn)
+		if applied == 0 && healed {
+			applied = 1
+		}
+		return true, healErr
 	})
 	if err != nil && !opened {
 		return 0, fmt.Errorf("embeddeddolt: open db: %w", err)

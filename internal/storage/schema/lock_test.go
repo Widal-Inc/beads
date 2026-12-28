@@ -505,6 +505,11 @@ func expectOnePendingMigrationAtSetting(t *testing.T, mock sqlmock.Sqlmock, tran
 	expectCursorProbe(mock, "ignored_schema_migrations", true)
 	expectScalar(mock, "SELECT COALESCE(MAX(version), 0) FROM ignored_schema_migrations", "version", latestIgnored)
 	expectIgnoredSentinelProbes(mock, true)
+	// After the root metadata step the pass asks whether wisps has the computed
+	// column and so can have lost its name to Dolt before 2.8.6 (see
+	// wisps_short_name_heal.go). This mocked world has no such column.
+	mock.ExpectQuery(regexp.QuoteMeta(wispsColumnCountSQL)).
+		WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(0))
 	expectDoltStatusRows(mock)
 	expectDoltStatusRows(mock)
 	mock.ExpectQuery("(?s)SELECT t\\.TABLE_NAME\\s+FROM INFORMATION_SCHEMA\\.TABLES t").
