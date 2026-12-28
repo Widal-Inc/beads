@@ -3683,6 +3683,7 @@ func initSchemaOnDBWithBootstrapHeal(
 	db *sql.DB,
 	bootstrapHeal *schema.FreshBootstrapHealCapability,
 	endpoint string,
+	extraOpts ...schema.MigrateLockOption,
 ) (applied int, err error) {
 	conn, err := db.Conn(ctx)
 	if err != nil {
@@ -3703,7 +3704,7 @@ func initSchemaOnDBWithBootstrapHeal(
 		return 0, fmt.Errorf("schema: read database name: %w", err)
 	}
 
-	var opts []schema.MigrateLockOption
+	opts := slices.Clone(extraOpts)
 	if bootstrapHeal != nil {
 		opts = append(opts, schema.WithFreshBootstrapHeal(bootstrapHeal, endpoint))
 	}
@@ -3736,6 +3737,7 @@ func initSchemaOnDBWithRetryAndGateBootstrapHeal(
 	gate func(context.Context, *sql.DB) error,
 	bootstrapHeal *schema.FreshBootstrapHealCapability,
 	endpoint string,
+	extraOpts ...schema.MigrateLockOption,
 ) (int, error) {
 	// Schema initialization for server mode is idempotent. Retry transient
 	// Dolt startup/catalog races and contended migration-lock attempts so
@@ -3777,7 +3779,7 @@ func initSchemaOnDBWithRetryAndGateBootstrapHeal(
 			gateSatisfied = true
 		}
 		var schemaErr error
-		applied, schemaErr = initSchemaOnDBWithBootstrapHeal(ctx, db, bootstrapHeal, endpoint)
+		applied, schemaErr = initSchemaOnDBWithBootstrapHeal(ctx, db, bootstrapHeal, endpoint, extraOpts...)
 		if schemaErr != nil && isRetryableError(schemaErr) {
 			return schemaErr
 		}
@@ -3967,7 +3969,10 @@ func (s *DoltStore) ApplySchemaMigrations(ctx context.Context) (int, error) {
 		return 0, err
 	}
 	defer migDB.Close()
-	return initSchemaOnDBWithRetry(ctx, migDB)
+	// An explicit migrate also looks at the computed column of wisps, which a
+	// store moved by an earlier release of the refreshed line may need made
+	// anew even with no numbered step pending.
+	return initSchemaOnDBWithRetryAndGateBootstrapHeal(ctx, migDB, nil, nil, "", schema.WithWispsShortNameHeal())
 }
 
 // openMigrationDB opens a one-off connection pool for schema migrations with no

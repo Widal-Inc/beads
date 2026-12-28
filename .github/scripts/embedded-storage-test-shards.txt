@@ -137,6 +137,7 @@
 40 1 TestLifecycleCloseReopenContract
 
 40 2 TestBatchApplyContract
+40 2 TestEmbeddedHealWispsShortName
 
 40 3 TestActiveDatabaseSizeFailsForMissingEmbeddedDatabase
 40 3 TestActiveDatabaseSizeScopesToActiveEmbeddedDatabase

@@ -1324,6 +1324,16 @@ func migrateUpAfterReconcile(ctx context.Context, db DBConn, seedChanged bool) (
 	if err != nil {
 		return applied, err
 	}
+	// The numbered steps above may have added a UNIQUE index to wisps while
+	// our computed column was already there; Dolt before 2.8.6 then loses the
+	// table under a short name. Make the column anew, after those steps.
+	wispsHealed, err := healWispsShortName(ctx, db)
+	if err != nil {
+		return applied, err
+	}
+	if applied == 0 && wispsHealed {
+		applied = 1
+	}
 	if err := unstageIgnoredTables(ctx, db); err != nil {
 		return applied, fmt.Errorf("unstaging ignored migration tables: %w", err)
 	}

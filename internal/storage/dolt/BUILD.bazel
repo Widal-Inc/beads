@@ -443,6 +443,7 @@ go_test(
         "wisp_set_scoped_test.go",
         "wisp_validation_test.go",
         "wisps_cycle_test.go",
+        "wisps_short_name_heal_test.go",
         "workspace_config_contract_test.go",
     ],
     # Source-scan guards (journal/version scope completeness, helper sentinel

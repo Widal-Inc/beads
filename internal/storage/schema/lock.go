@@ -67,6 +67,16 @@ type migrateLockOptions struct {
 	lockedPreparation  *lockedPreparationRequest
 	databaseSelector   DatabaseSelector
 	migrationGate      MigrationGate
+	healWisps          bool
+}
+
+// WithWispsShortNameHeal makes MigrateUpWithLock look at the computed column of
+// wisps even on a database that needs no migration, and make it anew when Dolt
+// no longer finds wisps under a short name (see healWispsShortName). It is for
+// an explicit `bd migrate schema`: an ordinary open never takes it, so a
+// converged database costs no extra statement there.
+func WithWispsShortNameHeal() MigrateLockOption {
+	return func(o *migrateLockOptions) { o.healWisps = true }
 }
 
 type freshBootstrapHealRequest struct {
@@ -269,7 +279,7 @@ func MigrateUpWithLock(ctx context.Context, conn *sql.Conn, databaseName string,
 	// session on it — preparation's CREATE DATABASE would then have failed
 	// with "database exists" and captured no authority, and its USE is the
 	// statement alreadyConverged itself issued.
-	if o.freshBootstrapHeal == nil {
+	if o.freshBootstrapHeal == nil && !o.healWisps {
 		converged, convergedErr := alreadyConverged(ctx, conn, databaseName, o.databaseSelector)
 		switch {
 		case convergedErr != nil:
@@ -355,6 +365,15 @@ func MigrateUpWithLock(ctx context.Context, conn *sql.Conn, databaseName string,
 			return applied, errors.Join(err, fmt.Errorf("schema: fresh-bootstrap reset: %w", resetErr))
 		}
 		applied, err = migrate(ctx, conn)
+	}
+	if err == nil && o.healWisps {
+		healed, healErr := healWispsShortName(ctx, conn)
+		if healErr != nil {
+			return applied, healErr
+		}
+		if applied == 0 && healed {
+			applied = 1
+		}
 	}
 	return applied, err
 }
